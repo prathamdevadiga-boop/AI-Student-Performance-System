@@ -1,0 +1,385 @@
+{
+  "notice": "Synthetic demo records only. Replace before entering real college data.",
+  "students": [
+    {
+      "usn": "4AD23CS001",
+      "full_name": "Aarav Sharma",
+      "email": "aarav.sharma@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS002",
+      "full_name": "Ananya Rao",
+      "email": "ananya.rao@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS003",
+      "full_name": "Ishaan Kulkarni",
+      "email": "ishaan.kulkarni@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS004",
+      "full_name": "Meera Nair",
+      "email": "meera.nair@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS005",
+      "full_name": "Rohan Shetty",
+      "email": "rohan.shetty@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS006",
+      "full_name": "Diya Menon",
+      "email": "diya.menon@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS007",
+      "full_name": "Arjun Patel",
+      "email": "arjun.patel@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS008",
+      "full_name": "Sana Khan",
+      "email": "sana.khan@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS009",
+      "full_name": "Vihaan Joshi",
+      "email": "vihaan.joshi@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS010",
+      "full_name": "Nisha Reddy",
+      "email": "nisha.reddy@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS011",
+      "full_name": "Kabir Das",
+      "email": "kabir.das@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS012",
+      "full_name": "Aditi Iyer",
+      "email": "aditi.iyer@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS013",
+      "full_name": "Reyansh Gupta",
+      "email": "reyansh.gupta@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS014",
+      "full_name": "Tara Bhat",
+      "email": "tara.bhat@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS015",
+      "full_name": "Dev Malhotra",
+      "email": "dev.malhotra@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS016",
+      "full_name": "Mira Shah",
+      "email": "mira.shah@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS017",
+      "full_name": "Advik Rao",
+      "email": "advik.rao@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS018",
+      "full_name": "Sara Thomas",
+      "email": "sara.thomas@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS019",
+      "full_name": "Neil Fernandes",
+      "email": "neil.fernandes@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS020",
+      "full_name": "Kavya Pillai",
+      "email": "kavya.pillai@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS021",
+      "full_name": "Dhruv Jain",
+      "email": "dhruv.jain@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS022",
+      "full_name": "Ira Mukherjee",
+      "email": "ira.mukherjee@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS023",
+      "full_name": "Om Prakash",
+      "email": "om.prakash@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS024",
+      "full_name": "Zoya Ali",
+      "email": "zoya.ali@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS025",
+      "full_name": "Ayaan Kapoor",
+      "email": "ayaan.kapoor@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS026",
+      "full_name": "Riya Desai",
+      "email": "riya.desai@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS027",
+      "full_name": "Kian Mathew",
+      "email": "kian.mathew@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS028",
+      "full_name": "Myra Suresh",
+      "email": "myra.suresh@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS029",
+      "full_name": "Yash Verma",
+      "email": "yash.verma@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS030",
+      "full_name": "Anika Bose",
+      "email": "anika.bose@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS031",
+      "full_name": "Ritvik Nair",
+      "email": "ritvik.nair@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS032",
+      "full_name": "Kiara Singh",
+      "email": "kiara.singh@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS033",
+      "full_name": "Arnav Shetty",
+      "email": "arnav.shetty@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS034",
+      "full_name": "Avni Rao",
+      "email": "avni.rao@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS035",
+      "full_name": "Pranav Das",
+      "email": "pranav.das@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS036",
+      "full_name": "Aisha Khan",
+      "email": "aisha.khan@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS037",
+      "full_name": "Siddharth Menon",
+      "email": "siddharth.menon@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS038",
+      "full_name": "Sia Patel",
+      "email": "sia.patel@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS039",
+      "full_name": "Atharv Joshi",
+      "email": "atharv.joshi@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS040",
+      "full_name": "Tanya Reddy",
+      "email": "tanya.reddy@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS041",
+      "full_name": "Parth Iyer",
+      "email": "parth.iyer@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS042",
+      "full_name": "Navya Gupta",
+      "email": "navya.gupta@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS043",
+      "full_name": "Krish Bhat",
+      "email": "krish.bhat@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS044",
+      "full_name": "Ishita Malhotra",
+      "email": "ishita.malhotra@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS045",
+      "full_name": "Reva Shah",
+      "email": "reva.shah@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS046",
+      "full_name": "Aryan Thomas",
+      "email": "aryan.thomas@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS047",
+      "full_name": "Veda Fernandes",
+      "email": "veda.fernandes@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS048",
+      "full_name": "Manav Pillai",
+      "email": "manav.pillai@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS049",
+      "full_name": "Saanvi Jain",
+      "email": "saanvi.jain@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS050",
+      "full_name": "Kush Mukherjee",
+      "email": "kush.mukherjee@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS051",
+      "full_name": "Aarohi Prakash",
+      "email": "aarohi.prakash@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS052",
+      "full_name": "Zain Ali",
+      "email": "zain.ali@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS053",
+      "full_name": "Devika Kapoor",
+      "email": "devika.kapoor@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS054",
+      "full_name": "Harsh Desai",
+      "email": "harsh.desai@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS055",
+      "full_name": "Nyla Mathew",
+      "email": "nyla.mathew@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS056",
+      "full_name": "Rudra Suresh",
+      "email": "rudra.suresh@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS057",
+      "full_name": "Amara Verma",
+      "email": "amara.verma@student.edu",
+      "semester": 5
+    },
+    {
+      "usn": "4AD23CS058",
+      "full_name": "Akhil Bose",
+      "email": "akhil.bose@student.edu",
+      "semester": 5
+    }
+  ],
+  "subjects": [
+    {
+      "code": "CS501",
+      "name": "Machine Learning",
+      "teacher": "Dr. Priya Nair",
+      "semester": 5
+    },
+    {
+      "code": "CS502",
+      "name": "Cloud Computing",
+      "teacher": "Prof. Kiran Rao",
+      "semester": 5
+    },
+    {
+      "code": "CS503",
+      "name": "Computer Networks",
+      "teacher": "Dr. A. Menon",
+      "semester": 5
+    },
+    {
+      "code": "CS504",
+      "name": "Software Engineering",
+      "teacher": "Prof. S. Kulkarni",
+      "semester": 5
+    },
+    {
+      "code": "CS505",
+      "name": "Data Mining",
+      "teacher": "Dr. Priya Nair",
+      "semester": 5
+    }
+  ]
+}
