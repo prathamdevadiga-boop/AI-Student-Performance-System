@@ -1,17 +1,20 @@
 from datetime import date
 from io import BytesIO
+from typing import Optional
 
 import pandas as pd
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.deps import get_current_user, require_hod, require_hod_or_advisor_or_teacher
 from app.db.session import get_db
-from app.models import Attendance, Student, Subject
-from app.schemas.academic import AttendanceBatch, StudentCreate, StudentOut, SubjectOut
+from app.models import Attendance, Student, Subject, Teacher
+from app.models.academic import User
+from app.schemas.academic import AttendanceBatch, StudentCreate, StudentOut, StudentUpdate, SubjectCreate, SubjectOut
 
 router = APIRouter()
 
@@ -35,12 +38,31 @@ def attendance_template(db: Session = Depends(get_db)):
 
 
 @router.get("/students", response_model=list[StudentOut])
-def list_students(db: Session = Depends(get_db)):
-    return db.scalars(select(Student).where(Student.is_active.is_(True)).order_by(Student.full_name)).all()
+def list_students(
+    search: Optional[str] = Query(None, description="Search by USN or name"),
+    db: Session = Depends(get_db),
+):
+    q = select(Student).where(Student.is_active.is_(True))
+    if search:
+        term = f"%{search}%"
+        q = q.where(Student.usn.ilike(term) | Student.full_name.ilike(term))
+    return db.scalars(q.order_by(Student.full_name)).all()
+
+
+@router.get("/students/{usn}", response_model=StudentOut)
+def get_student(usn: str, db: Session = Depends(get_db)):
+    student = db.scalar(select(Student).where(Student.usn == usn.upper(), Student.is_active.is_(True)))
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student not found")
+    return student
 
 
 @router.post("/students", response_model=StudentOut, status_code=status.HTTP_201_CREATED)
-def create_student(payload: StudentCreate, db: Session = Depends(get_db)):
+def create_student(
+    payload: StudentCreate,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_hod_or_advisor_or_teacher),
+):
     student = Student(**payload.model_dump())
     db.add(student)
     try:
@@ -52,9 +74,60 @@ def create_student(payload: StudentCreate, db: Session = Depends(get_db)):
     return student
 
 
+@router.patch("/students/{usn}", response_model=StudentOut)
+def update_student(
+    usn: str,
+    payload: StudentUpdate,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_hod_or_advisor_or_teacher),
+):
+    student = db.scalar(select(Student).where(Student.usn == usn.upper()))
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student not found")
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(student, field, value)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Email already in use") from exc
+    db.refresh(student)
+    return student
+
+
+@router.delete("/students/{usn}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_student(
+    usn: str,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_hod),
+):
+    student = db.scalar(select(Student).where(Student.usn == usn.upper()))
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student not found")
+    student.is_active = False   # soft delete
+    db.commit()
+
+
 @router.get("/subjects", response_model=list[SubjectOut])
 def list_subjects(db: Session = Depends(get_db)):
     return db.scalars(select(Subject).order_by(Subject.code)).all()
+
+
+@router.post("/subjects", response_model=SubjectOut, status_code=status.HTTP_201_CREATED)
+def create_subject(
+    payload: SubjectCreate,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_hod),
+):
+    subject = Subject(code=payload.code, name=payload.name, semester=payload.semester)
+    db.add(subject)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Subject code already exists") from exc
+    db.refresh(subject)
+    return subject
 
 
 @router.get("/attendance")
