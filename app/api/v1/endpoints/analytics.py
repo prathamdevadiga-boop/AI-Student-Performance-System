@@ -17,8 +17,11 @@ POST   /api/v1/notifications/read-all     – Mark all notifications read
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import pandas as pd
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import Integer, cast, func, select
 from sqlalchemy.orm import Session
 
@@ -39,6 +42,7 @@ from app.models.academic import (
 )
 from app.schemas.marks import MarkCreate, MarkOut
 from app.services.risk import compute_risk
+from app.utils.excel import read_xlsx_dataframe, workbook_to_bytes
 
 router = APIRouter()
 
@@ -137,6 +141,117 @@ def get_marks(
 
     rows = db.execute(q.order_by(Student.usn, Subject.code, InternalMark.assessment_name)).all()
     return [_serialize_mark(mark, student, subject) for mark, student, subject in rows]
+
+
+@router.get("/marks/template")
+def marks_template(db: Session = Depends(get_db)):
+    students = db.scalars(select(Student).where(Student.is_active.is_(True)).order_by(Student.usn)).all()
+    output = workbook_to_bytes(
+        "InternalMarks",
+        ["USN", "Student Name", "Marks Obtained", "Max Marks"],
+        [[student.usn, student.full_name, "", 30] for student in students],
+    )
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="marks-template.xlsx"'},
+    )
+
+
+@router.post("/marks/import", status_code=status.HTTP_201_CREATED)
+async def import_marks(
+    subject_code: str = Form(min_length=1, max_length=20),
+    assessment_name: str = Form(min_length=1, max_length=80),
+    file: UploadFile = File(),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_hod_or_advisor_or_teacher),
+):
+    norm_code = subject_code.strip().upper()
+    norm_assessment = assessment_name.strip()
+    subject = db.scalar(select(Subject).where(Subject.code == norm_code))
+    if subject is None:
+        raise HTTPException(status_code=404, detail="Subject not found")
+
+    frame = await read_xlsx_dataframe(file, {"USN", "Marks Obtained", "Max Marks"})
+    parsed: list[tuple[str, Decimal, Decimal]] = []
+    seen_usns: set[str] = set()
+
+    for row_number, row in enumerate(
+        frame[["USN", "Marks Obtained", "Max Marks"]].itertuples(index=False, name=None),
+        start=2,
+    ):
+        raw_usn, raw_obt, raw_max = row
+        if pd.isna(raw_usn) and pd.isna(raw_obt):
+            continue
+        if pd.isna(raw_obt):
+            # Allow blank marks rows in pre-populated template
+            continue
+        if pd.isna(raw_usn) or pd.isna(raw_max):
+            raise HTTPException(status_code=422, detail=f"Row {row_number}: Missing USN or Max Marks")
+        usn = str(raw_usn).strip().upper()
+        if usn in seen_usns:
+            raise HTTPException(status_code=422, detail=f"Row {row_number}: Duplicate USN {usn} in workbook")
+        try:
+            obt = Decimal(str(raw_obt).strip())
+            max_m = Decimal(str(raw_max).strip())
+        except (InvalidOperation, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=f"Row {row_number}: Invalid numeric marks") from exc
+        if max_m <= 0 or obt < 0 or obt > max_m:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Row {row_number}: Marks Obtained must be between 0 and Max Marks",
+            )
+        seen_usns.add(usn)
+        parsed.append((usn, obt, max_m))
+
+    if not parsed:
+        raise HTTPException(status_code=422, detail="Workbook has no marks rows")
+
+    students = db.scalars(select(Student).where(Student.usn.in_(list(seen_usns)))).all()
+    by_usn = {s.usn.upper(): s for s in students}
+    unknown = sorted(seen_usns - set(by_usn))
+    if unknown:
+        raise HTTPException(status_code=422, detail={"unknown_usns": unknown})
+
+    existing_marks = {
+        m.student_id: m
+        for m in db.scalars(
+            select(InternalMark).where(
+                InternalMark.subject_id == subject.id,
+                InternalMark.assessment_name == norm_assessment,
+                InternalMark.student_id.in_([by_usn[u].id for u in seen_usns]),
+            )
+        ).all()
+    }
+
+    created = 0
+    updated = 0
+    for usn, obt, max_m in parsed:
+        student = by_usn[usn]
+        existing = existing_marks.get(student.id)
+        if existing is not None:
+            existing.marks_obtained = obt
+            existing.max_marks = max_m
+            updated += 1
+        else:
+            db.add(
+                InternalMark(
+                    student_id=student.id,
+                    subject_id=subject.id,
+                    assessment_name=norm_assessment,
+                    marks_obtained=obt,
+                    max_marks=max_m,
+                )
+            )
+            created += 1
+
+    db.commit()
+    return {
+        "created": created,
+        "updated": updated,
+        "subject_code": norm_code,
+        "assessment_name": norm_assessment,
+    }
 
 
 # ---------------------------------------------------------------------------

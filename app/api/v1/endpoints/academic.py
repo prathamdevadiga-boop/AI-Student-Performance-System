@@ -1,35 +1,32 @@
 from datetime import date
-from io import BytesIO
 from typing import Optional
 
 import pandas as pd
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
-from openpyxl import Workbook
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, require_hod, require_hod_or_advisor_or_teacher
+from app.core.deps import require_hod, require_hod_or_advisor_or_teacher
 from app.db.session import get_db
-from app.models import Attendance, Student, Subject, Teacher
+from app.models import Attendance, Student, Subject
 from app.models.academic import User
 from app.schemas.academic import AttendanceBatch, StudentCreate, StudentOut, StudentUpdate, SubjectCreate, SubjectOut
+from app.utils.excel import read_xlsx_dataframe, workbook_to_bytes
 
 router = APIRouter()
 
 
 @router.get("/attendance/template")
 def attendance_template(db: Session = Depends(get_db)):
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = "Attendance"
-    sheet.append(["USN", "Student Name", "Attendance Status"])
-    for student in db.scalars(select(Student).where(Student.is_active.is_(True)).order_by(Student.usn)):
-        sheet.append([student.usn, student.full_name, ""])
-    output = BytesIO()
-    workbook.save(output)
-    output.seek(0)
+    students = db.scalars(select(Student).where(Student.is_active.is_(True)).order_by(Student.usn)).all()
+    output = workbook_to_bytes(
+        "Attendance",
+        ["USN", "Student Name", "Attendance Status"],
+        [[student.usn, student.full_name, ""] for student in students],
+    )
     return StreamingResponse(
         output,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -47,6 +44,90 @@ def list_students(
         term = f"%{search}%"
         q = q.where(Student.usn.ilike(term) | Student.full_name.ilike(term))
     return db.scalars(q.order_by(Student.full_name)).all()
+
+
+@router.get("/students/template")
+def students_template():
+    output = workbook_to_bytes(
+        "Students",
+        ["USN", "Full Name", "Email", "Semester"],
+        [],
+    )
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="students-template.xlsx"'},
+    )
+
+
+@router.post("/students/import", status_code=status.HTTP_201_CREATED)
+async def import_students(
+    file: UploadFile = File(),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_hod_or_advisor_or_teacher),
+):
+    frame = await read_xlsx_dataframe(file, {"USN", "Full Name", "Email", "Semester"})
+    parsed: list[StudentCreate] = []
+    seen_usns: set[str] = set()
+    seen_emails: set[str] = set()
+
+    for row_number, row in enumerate(
+        frame[["USN", "Full Name", "Email", "Semester"]].itertuples(index=False, name=None),
+        start=2,
+    ):
+        raw_usn, raw_name, raw_email, raw_sem = row
+        if pd.isna(raw_usn) or pd.isna(raw_name) or pd.isna(raw_email) or pd.isna(raw_sem):
+            raise HTTPException(status_code=422, detail=f"Row {row_number}: Missing required student value")
+        try:
+            item = StudentCreate(
+                usn=str(raw_usn).strip().upper(),
+                full_name=str(raw_name).strip(),
+                email=str(raw_email).strip().lower(),
+                semester=int(raw_sem),
+            )
+        except (ValidationError, ValueError, TypeError) as exc:
+            raise HTTPException(status_code=422, detail=f"Row {row_number}: Invalid student fields") from exc
+        if item.usn in seen_usns:
+            raise HTTPException(status_code=422, detail=f"Row {row_number}: Duplicate USN {item.usn} in workbook")
+        if item.email in seen_emails:
+            raise HTTPException(status_code=422, detail=f"Row {row_number}: Duplicate email {item.email} in workbook")
+        seen_usns.add(item.usn)
+        seen_emails.add(item.email)
+        parsed.append(item)
+
+    if not parsed:
+        raise HTTPException(status_code=422, detail="Workbook has no student rows")
+
+    existing_by_usn = {
+        s.usn.upper(): s
+        for s in db.scalars(select(Student).where(Student.usn.in_(list(seen_usns)))).all()
+    }
+    existing_emails = {
+        s.email.lower(): s.usn.upper()
+        for s in db.scalars(select(Student).where(Student.email.in_(list(seen_emails)))).all()
+    }
+
+    created = 0
+    skipped = 0
+    for item in parsed:
+        if item.usn in existing_by_usn:
+            skipped += 1
+            continue
+        if item.email in existing_emails:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Email {item.email} already belongs to student {existing_emails[item.email]}",
+            )
+        db.add(Student(**item.model_dump()))
+        created += 1
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Student import conflicted with existing records") from exc
+
+    return {"created": created, "skipped": skipped}
 
 
 @router.get("/students/{usn}", response_model=StudentOut)
@@ -157,17 +238,7 @@ async def import_attendance(
     file: UploadFile = File(),
     db: Session = Depends(get_db),
 ):
-    if not file.filename or not file.filename.lower().endswith(".xlsx"):
-        raise HTTPException(status_code=415, detail="Upload an .xlsx workbook")
-    content = await file.read(10 * 1024 * 1024 + 1)
-    if len(content) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Workbook exceeds the 10 MB limit")
-    try:
-        frame = pd.read_excel(BytesIO(content), engine="openpyxl")
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail="Could not read the Excel workbook") from exc
-    if not {"USN", "Attendance Status"}.issubset(frame.columns):
-        raise HTTPException(status_code=422, detail="Workbook must include USN and Attendance Status columns")
+    frame = await read_xlsx_dataframe(file, {"USN", "Attendance Status"})
     records = []
     for row_number, row in enumerate(frame[["USN", "Attendance Status"]].itertuples(index=False, name=None), start=2):
         usn, status_value = row

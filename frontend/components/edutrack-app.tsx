@@ -64,6 +64,8 @@ import {
   checkHealth,
   createStudent as createStudentRequest,
   downloadAttendanceTemplate as downloadAttendanceTemplateRequest,
+  downloadMarksTemplate as downloadMarksTemplateRequest,
+  downloadStudentsTemplate as downloadStudentsTemplateRequest,
   getAttendance as getAttendanceRequest,
   getCurrentUser,
   getDepartmentOverview,
@@ -74,6 +76,8 @@ import {
   getStudentDashboard,
   getStudentProfile,
   importAttendance as importAttendanceRequest,
+  importMarks as importMarksRequest,
+  importStudents as importStudentsRequest,
   listStudents as listStudentsRequest,
   listSubjects as listSubjectsRequest,
   loginUser,
@@ -191,6 +195,9 @@ export function EduTrackApp() {
   const [studentDetail, setStudentDetail] = useState<LiveStudentRow | null>(null)
   const [drawerProfile, setDrawerProfile] = useState<StudentProfileResponse | null>(null)
   const [showAddStudentModal, setShowAddStudentModal] = useState(false)
+  const [showImportStudentsModal, setShowImportStudentsModal] = useState(false)
+  const [studentImportFile, setStudentImportFile] = useState<File | null>(null)
+  const [importingStudents, setImportingStudents] = useState(false)
   const [newStudentUsn, setNewStudentUsn] = useState("")
   const [newStudentName, setNewStudentName] = useState("")
   const [newStudentEmail, setNewStudentEmail] = useState("")
@@ -1126,19 +1133,37 @@ export function EduTrackApp() {
                 title="Students"
                 subtitle="Manage student records and track academic progress."
                 action={
-                  <button
-                    className="button button-primary"
-                    onClick={() => {
-                      if (!authUser) {
-                        notify("Sign in as HOD, Class Advisor, or Subject Teacher to add students.")
-                        setShowLoginModal(true)
-                        return
-                      }
-                      setShowAddStudentModal(true)
-                    }}
-                  >
-                    <Plus size={15} /> Add student
-                  </button>
+                  role !== "Student" ? (
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        className="button button-outline"
+                        onClick={() => {
+                          if (!authUser) {
+                            notify("Sign in as HOD, Class Advisor, or Subject Teacher to upload students.")
+                            setShowLoginModal(true)
+                            return
+                          }
+                          setStudentImportFile(null)
+                          setShowImportStudentsModal(true)
+                        }}
+                      >
+                        <FileSpreadsheet size={15} /> Bulk upload (.xlsx)
+                      </button>
+                      <button
+                        className="button button-primary"
+                        onClick={() => {
+                          if (!authUser) {
+                            notify("Sign in as HOD, Class Advisor, or Subject Teacher to add students.")
+                            setShowLoginModal(true)
+                            return
+                          }
+                          setShowAddStudentModal(true)
+                        }}
+                      >
+                        <Plus size={15} /> Add student
+                      </button>
+                    </div>
+                  ) : undefined
                 }
               />
               <section className="panel student-panel directory-panel">
@@ -1196,6 +1221,26 @@ export function EduTrackApp() {
                 if (liveStudents.length) setMarkUsn(liveStudents[0].usn)
                 if (liveSubjects.length) setMarkSubject(liveSubjects[0].code)
                 setShowAddMarkModal(true)
+              }}
+              onImportMarks={async (subjectCode, assessmentName, file) => {
+                if (!authUser) {
+                  notify("Sign in as faculty or HOD to upload internal marks.")
+                  setShowLoginModal(true)
+                  return
+                }
+                try {
+                  const res = await importMarksRequest({
+                    subject_code: subjectCode,
+                    assessment_name: assessmentName,
+                    file,
+                  })
+                  await loadBackendData(authUser)
+                  notify(
+                    `Imported ${res.created} new and updated ${res.updated} marks for ${res.subject_code} (${res.assessment_name}).`,
+                  )
+                } catch (error) {
+                  notify(error instanceof Error ? error.message : "Marks Excel import failed.")
+                }
               }}
               notify={notify}
             />
@@ -1395,6 +1440,93 @@ export function EduTrackApp() {
               <Plus size={15} /> Save student
             </button>
           </form>
+        </div>
+      )}
+
+      {showImportStudentsModal && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowImportStudentsModal(false)
+          }}
+        >
+          <div className="modal-card" role="dialog" aria-modal="true">
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setShowImportStudentsModal(false)}
+              aria-label="Close"
+            >
+              <X size={17} />
+            </button>
+            <div className="modal-symbol">
+              <FileSpreadsheet size={21} />
+            </div>
+            <h2>Import students (.xlsx)</h2>
+            <p>Upload an Excel workbook with columns: USN, Full Name, Email, Semester.</p>
+            <button
+              type="button"
+              className="template-link"
+              onClick={() =>
+                void downloadStudentsTemplateRequest().catch((error) =>
+                  notify(error instanceof Error ? error.message : "Could not download template."),
+                )
+              }
+            >
+              <Download size={14} /> Download students template
+            </button>
+            <label className="dropzone" style={{ height: 112 }}>
+              <input
+                type="file"
+                accept=".xlsx"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file && !/\.xlsx$/i.test(file.name)) {
+                    notify("Please choose an .xlsx file.")
+                    return
+                  }
+                  setStudentImportFile(file ?? null)
+                }}
+              />
+              <span className="upload-icon">
+                <CloudUpload size={20} />
+              </span>
+              {studentImportFile ? (
+                <>
+                  <strong>{studentImportFile.name}</strong>
+                  <span>Click to replace file</span>
+                </>
+              ) : (
+                <>
+                  <strong>Choose .xlsx workbook</strong>
+                  <span>USNs already in PostgreSQL are skipped safely</span>
+                </>
+              )}
+            </label>
+            <button
+              type="button"
+              className="button button-primary modal-submit"
+              disabled={!studentImportFile || importingStudents}
+              onClick={async () => {
+                if (!studentImportFile) return
+                setImportingStudents(true)
+                try {
+                  const res = await importStudentsRequest(studentImportFile)
+                  setShowImportStudentsModal(false)
+                  setStudentImportFile(null)
+                  await loadBackendData(authUser)
+                  notify(`Imported ${res.created} students (${res.skipped} existing skipped).`)
+                } catch (error) {
+                  notify(error instanceof Error ? error.message : "Student import failed.")
+                } finally {
+                  setImportingStudents(false)
+                }
+              }}
+            >
+              <Check size={15} /> {importingStudents ? "Importing…" : "Import students"}
+            </button>
+          </div>
         </div>
       )}
 
@@ -2238,6 +2370,7 @@ function MarksPage({
   authenticated,
   role,
   onOpenEnterMarks,
+  onImportMarks,
   notify,
 }: {
   students: LiveStudentRow[]
@@ -2246,9 +2379,13 @@ function MarksPage({
   authenticated: boolean
   role: Role
   onOpenEnterMarks: () => void
+  onImportMarks: (subjectCode: string, assessmentName: string, file: File) => Promise<void>
   notify: (m: string) => void
 }) {
   const [subject, setSubject] = useState(subjects[0]?.code ?? "CS501")
+  const [importAssessment, setImportAssessment] = useState("IA 1")
+  const [marksFile, setMarksFile] = useState<File | null>(null)
+  const [uploadingMarks, setUploadingMarks] = useState(false)
 
   const rows = useMemo(() => {
     if (authenticated && apiMarks.length > 0) {
@@ -2438,18 +2575,86 @@ function MarksPage({
               <FileSpreadsheet size={17} />
             </div>
             <div>
-              <h3>Quick mark entry</h3>
-              <p>Upsert IA 1 / IA 2 / IA 3 scores directly via API</p>
+              <h3>Upload marks from Excel</h3>
+              <p>Bulk upsert marks for {subject}</p>
             </div>
           </div>
-          <button className="dropzone marks-drop" onClick={onOpenEnterMarks}>
-            <Plus size={22} />
-            <strong>Enter or update marks</strong>
-            <span>Validates bounds and updates student risk</span>
-          </button>
-          <button className="template-link" onClick={() => notify("Use the Enter marks button to update any student assessment.")}>
-            <Sparkles size={14} /> Saved directly to internal_marks table
-          </button>
+          {role !== "Student" ? (
+            <>
+              <div className="upload-field-grid" style={{ marginBottom: 10 }}>
+                <label>
+                  Assessment
+                  <select value={importAssessment} onChange={(e) => setImportAssessment(e.target.value)}>
+                    <option value="IA 1">IA 1</option>
+                    <option value="IA 2">IA 2</option>
+                    <option value="IA 3">IA 3</option>
+                  </select>
+                </label>
+                <label>
+                  Subject
+                  <select value={subject} onChange={(e) => setSubject(e.target.value)}>
+                    {subjects.map((s) => (
+                      <option key={s.code} value={s.code}>
+                        {s.code}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <label className="dropzone marks-drop" style={{ height: 112 }}>
+                <input
+                  type="file"
+                  accept=".xlsx"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (file && !/\.xlsx$/i.test(file.name)) {
+                      notify("Please choose an .xlsx file.")
+                      return
+                    }
+                    setMarksFile(file ?? null)
+                  }}
+                />
+                <CloudUpload size={20} />
+                <strong>{marksFile ? marksFile.name : "Upload assessment .xlsx"}</strong>
+                <span>{marksFile ? "Click to replace file" : "USN, Marks Obtained, Max Marks"}</span>
+              </label>
+              <div className="upload-actions" style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="template-link"
+                  style={{ marginBottom: 0 }}
+                  onClick={() =>
+                    void downloadMarksTemplateRequest().catch((error) =>
+                      notify(error instanceof Error ? error.message : "Could not download marks template."),
+                    )
+                  }
+                >
+                  <Download size={14} /> Download template
+                </button>
+                <button
+                  type="button"
+                  className="button button-primary button-small"
+                  disabled={!marksFile || uploadingMarks}
+                  onClick={async () => {
+                    if (!marksFile) return
+                    setUploadingMarks(true)
+                    try {
+                      await onImportMarks(subject, importAssessment, marksFile)
+                      setMarksFile(null)
+                    } finally {
+                      setUploadingMarks(false)
+                    }
+                  }}
+                >
+                  <Check size={14} /> {uploadingMarks ? "Importing…" : "Import marks"}
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="access-note" style={{ marginTop: 12 }}>
+              <ShieldCheck size={15} /> Faculty and HOD can upload internal marks from Excel workbooks.
+            </div>
+          )}
         </div>
       </section>
     </>

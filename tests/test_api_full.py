@@ -1,3 +1,6 @@
+from io import BytesIO
+
+from openpyxl import Workbook, load_workbook
 from sqlalchemy import select
 
 from app.core.security import create_access_token
@@ -279,3 +282,75 @@ def test_student_isolation_and_notifications(client):
     assert read_all.status_code == 200
     assert read_all.json()["updated"] == 1
     assert client.get("/api/v1/notifications", headers=_auth_headers(stu_token)).json()[0]["read"] is True
+
+
+def test_students_and_marks_excel_import(client):
+    hod_token = _register_hod_and_login(client)
+    xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    # 1. Students template downloads cleanly
+    s_tpl = client.get("/api/v1/students/template")
+    assert s_tpl.status_code == 200
+    s_rows = list(load_workbook(BytesIO(s_tpl.content)).active.values)
+    assert s_rows[0] == ("USN", "Full Name", "Email", "Semester")
+
+    # 2. Import new student + skip existing 4AD23CS001
+    wb_students = Workbook()
+    ws_students = wb_students.active
+    ws_students.append(["USN", "Full Name", "Email", "Semester"])
+    ws_students.append(["4AD23CS001", "Demo Student", "student@example.edu", 5])
+    ws_students.append(["4AD23CS099", "Kavya Rao", "kavya@example.edu", 5])
+    buf_s = BytesIO()
+    wb_students.save(buf_s)
+
+    s_imp = client.post(
+        "/api/v1/students/import",
+        files={"file": ("students.xlsx", buf_s.getvalue(), xlsx_mime)},
+        headers=_auth_headers(hod_token),
+    )
+    assert s_imp.status_code == 201
+    assert s_imp.json() == {"created": 1, "skipped": 1}
+
+    # 3. Marks template contains both active students
+    m_tpl = client.get("/api/v1/marks/template")
+    assert m_tpl.status_code == 200
+    m_rows = list(load_workbook(BytesIO(m_tpl.content)).active.values)
+    assert m_rows[0] == ("USN", "Student Name", "Marks Obtained", "Max Marks")
+    assert len(m_rows) == 3
+
+    # 4. Import marks (creates 2, skips blank rows if any, then upserts)
+    wb_marks = Workbook()
+    ws_marks = wb_marks.active
+    ws_marks.append(["USN", "Student Name", "Marks Obtained", "Max Marks"])
+    ws_marks.append(["4AD23CS001", "Demo Student", 25, 30])
+    ws_marks.append(["4AD23CS099", "Kavya Rao", 27, 30])
+    buf_m = BytesIO()
+    wb_marks.save(buf_m)
+
+    m_imp = client.post(
+        "/api/v1/marks/import",
+        data={"subject_code": "CS501", "assessment_name": "IA 1"},
+        files={"file": ("marks.xlsx", buf_m.getvalue(), xlsx_mime)},
+        headers=_auth_headers(hod_token),
+    )
+    assert m_imp.status_code == 201
+    assert m_imp.json()["created"] == 2
+    assert m_imp.json()["updated"] == 0
+
+    # Upsert via second upload
+    wb_marks_2 = Workbook()
+    ws_marks_2 = wb_marks_2.active
+    ws_marks_2.append(["USN", "Marks Obtained", "Max Marks"])
+    ws_marks_2.append(["4AD23CS001", 28, 30])
+    buf_m2 = BytesIO()
+    wb_marks_2.save(buf_m2)
+
+    m_imp_2 = client.post(
+        "/api/v1/marks/import",
+        data={"subject_code": "CS501", "assessment_name": "IA 1"},
+        files={"file": ("marks2.xlsx", buf_m2.getvalue(), xlsx_mime)},
+        headers=_auth_headers(hod_token),
+    )
+    assert m_imp_2.status_code == 201
+    assert m_imp_2.json()["updated"] == 1
+

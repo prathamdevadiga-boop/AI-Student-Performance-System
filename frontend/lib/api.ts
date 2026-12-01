@@ -240,16 +240,59 @@ export async function importAttendance(input: { subject_code: string; session_da
   return response.json() as Promise<{ created: number; subject_code: string; session_date: string }>
 }
 
-export async function downloadAttendanceTemplate() {
-  const response = await readResponse(
-    await fetch(`${API_BASE_URL}/api/v1/attendance/template`, { headers: authHeaders() }),
-  )
+async function downloadXlsx(path: string, filename: string) {
+  const response = await readResponse(await fetch(`${API_BASE_URL}${path}`, { headers: authHeaders() }))
   const blob = await response.blob()
   const link = document.createElement("a")
   link.href = URL.createObjectURL(blob)
-  link.download = "attendance-template.xlsx"
+  link.download = filename
   link.click()
   URL.revokeObjectURL(link.href)
+}
+
+export async function downloadAttendanceTemplate() {
+  return downloadXlsx("/api/v1/attendance/template", "attendance-template.xlsx")
+}
+
+export async function downloadStudentsTemplate() {
+  return downloadXlsx("/api/v1/students/template", "students-template.xlsx")
+}
+
+export async function importStudents(file: File) {
+  const form = new FormData()
+  form.set("file", file)
+  const response = await readResponse(
+    await fetch(`${API_BASE_URL}/api/v1/students/import`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: form,
+    }),
+  )
+  return response.json() as Promise<{ created: number; skipped: number }>
+}
+
+export async function downloadMarksTemplate() {
+  return downloadXlsx("/api/v1/marks/template", "marks-template.xlsx")
+}
+
+export async function importMarks(input: { subject_code: string; assessment_name: string; file: File }) {
+  const form = new FormData()
+  form.set("subject_code", input.subject_code)
+  form.set("assessment_name", input.assessment_name)
+  form.set("file", input.file)
+  const response = await readResponse(
+    await fetch(`${API_BASE_URL}/api/v1/marks/import`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: form,
+    }),
+  )
+  return response.json() as Promise<{
+    created: number
+    updated: number
+    subject_code: string
+    assessment_name: string
+  }>
 }
 
 export async function getMarks(params?: { usn?: string; subject_code?: string }) {
