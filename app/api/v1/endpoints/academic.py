@@ -63,7 +63,9 @@ def create_student(
     db: Session = Depends(get_db),
     _: User = Depends(require_hod_or_advisor_or_teacher),
 ):
-    student = Student(**payload.model_dump())
+    data = payload.model_dump()
+    data["usn"] = data["usn"].strip().upper()
+    student = Student(**data)
     db.add(student)
     try:
         db.commit()
@@ -119,7 +121,7 @@ def create_subject(
     db: Session = Depends(get_db),
     _: User = Depends(require_hod),
 ):
-    subject = Subject(code=payload.code, name=payload.name, semester=payload.semester)
+    subject = Subject(code=payload.code.strip().upper(), name=payload.name.strip(), semester=payload.semester)
     db.add(subject)
     try:
         db.commit()

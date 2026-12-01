@@ -58,13 +58,13 @@ Never commit `.env` or real student data. `.env.example` and `frontend/.env.loca
 
 ## Current API integration
 
-- `GET /api/v1/students` and `POST /api/v1/students` read/write student records.
-- `GET /api/v1/subjects` lists the subject catalog.
-- `GET /api/v1/attendance?subject_code=CS501&session_date=YYYY-MM-DD` reads a session.
-- `POST /api/v1/attendance` saves manual attendance.
-- `GET /api/v1/attendance/template` downloads a workbook populated with database USNs.
-- `POST /api/v1/attendance/import` validates an `.xlsx` file by USN and writes to the same attendance table.
+- **Auth & RBAC**: `POST /api/v1/auth/register` (initial bootstrap), `POST /api/v1/auth/login` (OAuth2 password flow returning JWT), `POST /api/v1/auth/register-user` (HOD only), `GET /api/v1/auth/me`.
+- **Students & Subjects**: `GET /api/v1/students` (with `?search=`), `GET /api/v1/students/{usn}`, `POST /api/v1/students`, `PATCH /api/v1/students/{usn}`, `DELETE /api/v1/students/{usn}` (soft delete, HOD only), `GET /api/v1/subjects`, `POST /api/v1/subjects` (HOD only).
+- **Attendance**: `GET /api/v1/attendance?subject_code=CS501&session_date=YYYY-MM-DD`, `POST /api/v1/attendance`, `GET /api/v1/attendance/template`, `POST /api/v1/attendance/import` (`.xlsx` upload).
+- **Internal Marks & CGPA**: `POST /api/v1/marks` (upserts assessment scores with bounds validation), `GET /api/v1/marks`, `GET /api/v1/students/{usn}/profile` (includes VTU-scale CGPA estimate).
+- **Analytics, Risk & Dashboards**: `GET /api/v1/analytics/attendance`, `GET /api/v1/analytics/attendance/student`, `GET /api/v1/analytics/marks`, `GET /api/v1/analytics/risk` (explainable rule-based Low/Medium/High classifier), `GET /api/v1/dashboard/hod`, `GET /api/v1/dashboard/overview`, `GET /api/v1/dashboard/student`.
+- **Notifications**: `GET /api/v1/notifications`, `POST /api/v1/notifications/read-all`, `POST /api/v1/notifications/{id}/read`.
 
 Attendance is unique by student, subject, and session date. Duplicate submissions return HTTP 409 and do not modify existing rows. Workbook columns include `USN` and `Attendance Status` (`Present` or `Absent`).
 
-The dashboard still uses demo records for analytics, marks, risk, notifications, and most student cards. Login, JWT, and role-based authorization are not implemented yet; keep this project local and use only synthetic data until that phase is complete.
+`scripts/seed_demo_data.py` also seeds four clearly labeled synthetic demo accounts (password `DemoPass123!`) for local testing: `hod@edutrack.demo.invalid`, `advisor@edutrack.demo.invalid`, `teacher@edutrack.demo.invalid`, and `ananya.rao@student.edu`. Replace all demo accounts and set a strong `JWT_SECRET_KEY` before any operational use.

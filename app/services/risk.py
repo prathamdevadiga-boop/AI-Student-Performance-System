@@ -13,10 +13,10 @@ The module is structured so a Scikit-learn model can be dropped in later:
 """
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import Integer, cast, func, select
 from sqlalchemy.orm import Session
 
-from app.models.academic import Attendance, InternalMark, Student, Subject
+from app.models.academic import Attendance, InternalMark, Student
 
 
 def compute_risk(student: Student, db: Session) -> dict:
@@ -24,7 +24,7 @@ def compute_risk(student: Student, db: Session) -> dict:
     att = db.execute(
         select(
             func.count(Attendance.id).label("total"),
-            func.sum(Attendance.present.cast("int")).label("present"),
+            func.sum(cast(Attendance.present, Integer)).label("present"),
         ).where(Attendance.student_id == student.id)
     ).one()
     total_classes = att.total or 0

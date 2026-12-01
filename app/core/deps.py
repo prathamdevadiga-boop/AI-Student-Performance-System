@@ -26,13 +26,14 @@ def get_current_user(
     )
     try:
         payload = decode_access_token(token)
-        user_id: int | None = payload.get("sub")
-        if user_id is None:
+        raw_sub = payload.get("sub")
+        if raw_sub is None:
             raise credentials_exc
-    except jwt.PyJWTError:
+        user_id = int(raw_sub)
+    except (jwt.PyJWTError, TypeError, ValueError):
         raise credentials_exc
 
-    user = db.scalar(select(User).where(User.id == int(user_id), User.is_active.is_(True)))
+    user = db.scalar(select(User).where(User.id == user_id, User.is_active.is_(True)))
     if user is None:
         raise credentials_exc
     return user

@@ -2,20 +2,24 @@
 Marks, CGPA, Analytics and Risk endpoints.
 
 POST   /api/v1/marks                      – enter/update internal marks
-GET    /api/v1/marks?usn=...              – get marks for a student
+GET    /api/v1/marks?usn=...              – get marks for a student or subject
 GET    /api/v1/analytics/attendance       – class-wide attendance summary
+GET    /api/v1/analytics/attendance/student – subject-wise attendance for one student
 GET    /api/v1/analytics/marks            – class-wide marks summary
 GET    /api/v1/analytics/risk             – academic risk for all students
 GET    /api/v1/students/{usn}/profile     – full academic profile
-GET    /api/v1/dashboard/hod             – HOD dashboard summary
+GET    /api/v1/dashboard/hod              – HOD dashboard summary
+GET    /api/v1/dashboard/overview         – Department overview for faculty/HOD
+GET    /api/v1/dashboard/student          – Student's own dashboard
+GET    /api/v1/notifications              – Notifications for current user
+POST   /api/v1/notifications/read-all     – Mark all notifications read
 """
 from __future__ import annotations
 
-from datetime import date
-from decimal import Decimal
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import Integer, cast, func, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import (
@@ -26,7 +30,6 @@ from app.core.deps import (
 )
 from app.db.session import get_db
 from app.models.academic import (
-    AcademicRiskResult,
     Attendance,
     InternalMark,
     Notification,
@@ -40,6 +43,21 @@ from app.services.risk import compute_risk
 router = APIRouter()
 
 
+def _serialize_mark(mark: InternalMark, student: Student, subject: Subject) -> dict:
+    return {
+        "id": mark.id,
+        "student_id": mark.student_id,
+        "subject_id": mark.subject_id,
+        "usn": student.usn,
+        "student_name": student.full_name,
+        "subject_code": subject.code,
+        "subject_name": subject.name,
+        "assessment_name": mark.assessment_name,
+        "marks_obtained": mark.marks_obtained,
+        "max_marks": mark.max_marks,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Internal Marks
 # ---------------------------------------------------------------------------
@@ -50,7 +68,7 @@ def create_mark(
     db: Session = Depends(get_db),
     _: User = Depends(require_hod_or_advisor_or_teacher),
 ):
-    student = db.scalar(select(Student).where(Student.usn == payload.usn.upper()))
+    student = db.scalar(select(Student).where(Student.usn == payload.usn))
     if student is None:
         raise HTTPException(status_code=404, detail="Student not found")
     subject = db.scalar(select(Subject).where(Subject.code == payload.subject_code))
@@ -70,7 +88,7 @@ def create_mark(
         existing.max_marks = payload.max_marks
         db.commit()
         db.refresh(existing)
-        return existing
+        return _serialize_mark(existing, student, subject)
 
     mark = InternalMark(
         student_id=student.id,
@@ -82,7 +100,7 @@ def create_mark(
     db.add(mark)
     db.commit()
     db.refresh(mark)
-    return mark
+    return _serialize_mark(mark, student, subject)
 
 
 @router.get("/marks", response_model=list[MarkOut])
@@ -90,20 +108,35 @@ def get_marks(
     usn: str | None = None,
     subject_code: str | None = None,
     db: Session = Depends(get_db),
-    _: User = Depends(require_hod_or_advisor_or_teacher),
+    current_user: User = Depends(get_current_user),
 ):
-    q = select(InternalMark)
-    if usn:
-        student = db.scalar(select(Student).where(Student.usn == usn.upper()))
+    q = (
+        select(InternalMark, Student, Subject)
+        .join(Student, Student.id == InternalMark.student_id)
+        .join(Subject, Subject.id == InternalMark.subject_id)
+    )
+
+    if current_user.role == "student":
+        own_student = db.scalar(select(Student).where(Student.user_id == current_user.id))
+        if own_student is None:
+            raise HTTPException(status_code=404, detail="No student record linked to your account")
+        if usn and usn.strip().upper() != own_student.usn:
+            raise HTTPException(status_code=403, detail="Access denied")
+        q = q.where(InternalMark.student_id == own_student.id)
+    elif usn:
+        student = db.scalar(select(Student).where(Student.usn == usn.strip().upper()))
         if student is None:
             raise HTTPException(status_code=404, detail="Student not found")
         q = q.where(InternalMark.student_id == student.id)
+
     if subject_code:
-        subject = db.scalar(select(Subject).where(Subject.code == subject_code))
+        subject = db.scalar(select(Subject).where(Subject.code == subject_code.strip().upper()))
         if subject is None:
             raise HTTPException(status_code=404, detail="Subject not found")
         q = q.where(InternalMark.subject_id == subject.id)
-    return db.scalars(q).all()
+
+    rows = db.execute(q.order_by(Student.usn, Subject.code, InternalMark.assessment_name)).all()
+    return [_serialize_mark(mark, student, subject) for mark, student, subject in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +146,7 @@ def get_marks(
 @router.get("/analytics/attendance")
 def attendance_analytics(
     db: Session = Depends(get_db),
-    _: User = Depends(require_hod_or_advisor),
+    _: User = Depends(require_hod_or_advisor_or_teacher),
 ):
     """
     Returns per-student attendance percentages across all subjects.
@@ -126,7 +159,7 @@ def attendance_analytics(
             Subject.code.label("subject_code"),
             Subject.name.label("subject_name"),
             func.count(Attendance.id).label("total"),
-            func.sum(Attendance.present.cast("int")).label("present_count"),
+            func.sum(cast(Attendance.present, Integer)).label("present_count"),
         )
         .join(Attendance, Attendance.student_id == Student.id)
         .join(Subject, Subject.id == Attendance.subject_id)
@@ -163,22 +196,19 @@ def student_attendance(
     current_user: User = Depends(get_current_user),
 ):
     """Subject-wise attendance for a single student. Students can only see their own."""
-    student = db.scalar(select(Student).where(Student.usn == usn.upper()))
+    student = db.scalar(select(Student).where(Student.usn == usn.strip().upper()))
     if student is None:
         raise HTTPException(status_code=404, detail="Student not found")
 
-    # Students can only see their own data
-    if current_user.role == "student":
-        linked = db.scalar(select(User).where(User.id == current_user.id))
-        if student.user_id != current_user.id:
-            raise HTTPException(status_code=403, detail="Access denied")
+    if current_user.role == "student" and student.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Access denied")
 
     rows = db.execute(
         select(
             Subject.code,
             Subject.name,
             func.count(Attendance.id).label("total"),
-            func.sum(Attendance.present.cast("int")).label("present_count"),
+            func.sum(cast(Attendance.present, Integer)).label("present_count"),
         )
         .join(Attendance, Attendance.subject_id == Subject.id)
         .where(Attendance.student_id == student.id)
@@ -219,7 +249,7 @@ def student_attendance(
 def marks_analytics(
     subject_code: str | None = None,
     db: Session = Depends(get_db),
-    _: User = Depends(require_hod_or_advisor),
+    _: User = Depends(require_hod_or_advisor_or_teacher),
 ):
     """Average marks per assessment per subject."""
     q = (
@@ -237,7 +267,7 @@ def marks_analytics(
         .order_by(Subject.code, InternalMark.assessment_name)
     )
     if subject_code:
-        q = q.where(Subject.code == subject_code)
+        q = q.where(Subject.code == subject_code.strip().upper())
 
     rows = db.execute(q).all()
     return [
@@ -245,7 +275,7 @@ def marks_analytics(
             "subject_code": code,
             "subject_name": name,
             "assessment_name": assessment,
-            "average_pct": round(float(avg), 1) if avg else 0.0,
+            "average_pct": round(float(avg), 1) if avg is not None else 0.0,
             "student_count": count,
         }
         for code, name, assessment, avg, count in rows
@@ -259,20 +289,18 @@ def marks_analytics(
 @router.get("/analytics/risk")
 def risk_analysis(
     db: Session = Depends(get_db),
-    _: User = Depends(require_hod_or_advisor),
+    _: User = Depends(require_hod_or_advisor_or_teacher),
 ):
     """
     Rule-based academic risk classification.
     Categories: Low Risk / Medium Risk / High Risk
     Factors: overall attendance %, average marks %
     """
-    students = db.scalars(select(Student).where(Student.is_active.is_(True))).all()
-    results = []
-    for student in students:
-        risk = compute_risk(student, db)
-        results.append(risk)
+    students = db.scalars(
+        select(Student).where(Student.is_active.is_(True)).order_by(Student.usn)
+    ).all()
+    results = [compute_risk(student, db) for student in students]
 
-    # Summary
     dist = {"Low Risk": 0, "Medium Risk": 0, "High Risk": 0}
     for r in results:
         dist[r["risk_level"]] = dist.get(r["risk_level"], 0) + 1
@@ -286,34 +314,38 @@ def student_profile(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Full academic profile: attendance + marks + risk."""
-    student = db.scalar(select(Student).where(Student.usn == usn.upper()))
+    """Full academic profile: attendance + marks + CGPA estimate + risk."""
+    student = db.scalar(select(Student).where(Student.usn == usn.strip().upper()))
     if student is None:
         raise HTTPException(status_code=404, detail="Student not found")
 
-    # Students can only see their own profile
     if current_user.role == "student" and student.user_id != current_user.id:
         raise HTTPException(status_code=403, detail="Access denied")
 
-    # Attendance
     att_rows = db.execute(
         select(
             Subject.code,
             Subject.name,
             func.count(Attendance.id),
-            func.sum(Attendance.present.cast("int")),
+            func.sum(cast(Attendance.present, Integer)),
         )
         .join(Attendance, Attendance.subject_id == Subject.id)
         .where(Attendance.student_id == student.id)
         .group_by(Subject.code, Subject.name)
+        .order_by(Subject.code)
     ).all()
 
     attendance = []
     for code, name, total, present in att_rows:
         pct = round(float(present) / float(total) * 100, 1) if total else 0.0
-        attendance.append({"subject_code": code, "subject_name": name, "total": total, "present": int(present), "pct": pct})
+        attendance.append({
+            "subject_code": code,
+            "subject_name": name,
+            "total": total,
+            "present": int(present),
+            "pct": pct,
+        })
 
-    # Marks
     mark_rows = db.execute(
         select(
             Subject.code,
@@ -328,16 +360,18 @@ def student_profile(
     ).all()
 
     marks = [
-        {"subject_code": code, "subject_name": name, "assessment": assessment,
-         "obtained": float(obtained), "max": float(max_m),
-         "pct": round(float(obtained) / float(max_m) * 100, 1) if max_m else 0.0}
+        {
+            "subject_code": code,
+            "subject_name": name,
+            "assessment": assessment,
+            "obtained": float(obtained),
+            "max": float(max_m),
+            "pct": round(float(obtained) / float(max_m) * 100, 1) if max_m else 0.0,
+        }
         for code, name, assessment, obtained, max_m in mark_rows
     ]
 
-    # CGPA estimate
     cgpa = _estimate_cgpa(marks)
-
-    # Risk
     risk = compute_risk(student, db)
 
     return {
@@ -354,42 +388,38 @@ def student_profile(
     }
 
 
-def _estimate_cgpa(marks: list[dict]) -> dict:
-    """
-    Simple CGPA estimate from internal marks.
+def _pct_to_grade_point(pct: float) -> float:
+    if pct >= 90:
+        return 10
+    if pct >= 80:
+        return 9
+    if pct >= 70:
+        return 8
+    if pct >= 60:
+        return 7
+    if pct >= 55:
+        return 6
+    if pct >= 50:
+        return 5
+    if pct >= 40:
+        return 4
+    return 0
 
-    VTU grading scale (approximate):
-      ≥ 90 → 10 (O)
-      ≥ 80 → 9  (A+)
-      ≥ 70 → 8  (A)
-      ≥ 60 → 7  (B+)
-      ≥ 55 → 6  (B)
-      ≥ 50 → 5  (C)
-      ≥ 40 → 4  (P)
-      < 40 → 0  (F)
-    """
+
+def _estimate_cgpa(marks: list[dict]) -> dict:
+    """Simple CGPA estimate from internal marks using VTU grading scale."""
     if not marks:
         return {"cgpa": None, "note": "No marks data available"}
 
-    def pct_to_grade_point(pct: float) -> float:
-        if pct >= 90: return 10
-        if pct >= 80: return 9
-        if pct >= 70: return 8
-        if pct >= 60: return 7
-        if pct >= 55: return 6
-        if pct >= 50: return 5
-        if pct >= 40: return 4
-        return 0
-
-    # Average marks per subject
     subject_avgs: dict[str, list[float]] = {}
     for m in marks:
         subject_avgs.setdefault(m["subject_code"], []).append(m["pct"])
 
-    grade_points = []
-    for code, pcts in subject_avgs.items():
-        avg_pct = sum(pcts) / len(pcts)
-        grade_points.append(pct_to_grade_point(avg_pct))
+    grade_points = [
+        _pct_to_grade_point(sum(pcts) / len(pcts))
+        for pcts in subject_avgs.values()
+        if pcts
+    ]
 
     if not grade_points:
         return {"cgpa": None, "note": "No marks data available"}
@@ -403,50 +433,99 @@ def _estimate_cgpa(marks: list[dict]) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# HOD Dashboard
+# Department & Student Dashboards
 # ---------------------------------------------------------------------------
+
+def _build_department_summary(db: Session) -> dict:
+    total_students = db.scalar(select(func.count(Student.id)).where(Student.is_active.is_(True))) or 0
+    total_subjects = db.scalar(select(func.count(Subject.id))) or 0
+
+    att_alerts = db.execute(
+        select(Student.usn, Subject.code)
+        .join(Attendance, Attendance.student_id == Student.id)
+        .join(Subject, Subject.id == Attendance.subject_id)
+        .where(Student.is_active.is_(True))
+        .group_by(Student.usn, Subject.code)
+        .having(
+            func.sum(cast(Attendance.present, Integer)) * 100.0 / func.count(Attendance.id) < 85
+        )
+    ).all()
+
+    students = db.scalars(select(Student).where(Student.is_active.is_(True))).all()
+    risk_dist = {"Low Risk": 0, "Medium Risk": 0, "High Risk": 0}
+    att_values: list[float] = []
+    mark_values: list[float] = []
+    for s in students:
+        r = compute_risk(s, db)
+        risk_dist[r["risk_level"]] = risk_dist.get(r["risk_level"], 0) + 1
+        if r["attendance_pct"] is not None:
+            att_values.append(r["attendance_pct"])
+        if r["avg_marks_pct"] is not None:
+            mark_values.append(r["avg_marks_pct"])
+
+    avg_att = round(sum(att_values) / len(att_values), 1) if att_values else 0.0
+    avg_marks = round(sum(mark_values) / len(mark_values), 1) if mark_values else 0.0
+    class_cgpa = round(sum(_pct_to_grade_point(m) for m in mark_values) / len(mark_values), 2) if mark_values else 0.0
+
+    # Per-subject averages
+    subj_rows = db.execute(select(Subject).order_by(Subject.code)).all()
+    att_by_subj = dict(
+        db.execute(
+            select(
+                Subject.code,
+                func.sum(cast(Attendance.present, Integer)) * 100.0 / func.count(Attendance.id),
+            )
+            .join(Attendance, Attendance.subject_id == Subject.id)
+            .group_by(Subject.code)
+        ).all()
+    )
+    marks_by_subj = dict(
+        db.execute(
+            select(
+                Subject.code,
+                func.avg((InternalMark.marks_obtained / InternalMark.max_marks) * 100),
+            )
+            .join(InternalMark, InternalMark.subject_id == Subject.id)
+            .group_by(Subject.code)
+        ).all()
+    )
+    subject_summary = [
+        {
+            "code": subj.code,
+            "name": subj.name,
+            "semester": subj.semester,
+            "attendance_pct": round(float(att_by_subj[subj.code]), 1) if subj.code in att_by_subj and att_by_subj[subj.code] is not None else 0.0,
+            "average_marks_pct": round(float(marks_by_subj[subj.code]), 1) if subj.code in marks_by_subj and marks_by_subj[subj.code] is not None else 0.0,
+        }
+        for (subj,) in subj_rows
+    ]
+
+    return {
+        "total_students": total_students,
+        "total_subjects": total_subjects,
+        "attendance_alerts": len(att_alerts),
+        "risk_distribution": risk_dist,
+        "average_attendance_pct": avg_att,
+        "average_marks_pct": avg_marks,
+        "class_average_cgpa": class_cgpa,
+        "subjects": subject_summary,
+    }
+
 
 @router.get("/dashboard/hod")
 def hod_dashboard(
     db: Session = Depends(get_db),
     _: User = Depends(require_hod),
 ):
-    total_students = db.scalar(select(func.count(Student.id)).where(Student.is_active.is_(True))) or 0
-    total_subjects = db.scalar(select(func.count(Subject.id))) or 0
+    return _build_department_summary(db)
 
-    # Attendance alerts
-    att_rows = db.execute(
-        select(
-            Student.usn,
-            Student.full_name,
-            Subject.code,
-            func.count(Attendance.id).label("total"),
-            func.sum(Attendance.present.cast("int")).label("present"),
-        )
-        .join(Attendance, Attendance.student_id == Student.id)
-        .join(Subject, Subject.id == Attendance.subject_id)
-        .where(Student.is_active.is_(True))
-        .group_by(Student.usn, Student.full_name, Subject.code)
-        .having(
-            func.sum(Attendance.present.cast("int")) * 100.0 / func.count(Attendance.id) < 85
-        )
-    ).all()
 
-    attendance_alerts = len(att_rows)
-
-    # Risk distribution
-    students = db.scalars(select(Student).where(Student.is_active.is_(True))).all()
-    risk_dist = {"Low Risk": 0, "Medium Risk": 0, "High Risk": 0}
-    for s in students:
-        r = compute_risk(s, db)
-        risk_dist[r["risk_level"]] = risk_dist.get(r["risk_level"], 0) + 1
-
-    return {
-        "total_students": total_students,
-        "total_subjects": total_subjects,
-        "attendance_alerts": attendance_alerts,
-        "risk_distribution": risk_dist,
-    }
+@router.get("/dashboard/overview")
+def department_overview(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_hod_or_advisor_or_teacher),
+):
+    return _build_department_summary(db)
 
 
 @router.get("/dashboard/student")
@@ -486,3 +565,41 @@ def get_notifications(
         }
         for n in rows
     ]
+
+
+@router.post("/notifications/read-all")
+def mark_all_notifications_read(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    now = datetime.now(timezone.utc)
+    rows = db.scalars(
+        select(Notification).where(
+            Notification.user_id == current_user.id,
+            Notification.read_at.is_(None),
+        )
+    ).all()
+    for n in rows:
+        n.read_at = now
+    db.commit()
+    return {"updated": len(rows)}
+
+
+@router.post("/notifications/{notification_id}/read")
+def mark_notification_read(
+    notification_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    notification = db.scalar(
+        select(Notification).where(
+            Notification.id == notification_id,
+            Notification.user_id == current_user.id,
+        )
+    )
+    if notification is None:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    if notification.read_at is None:
+        notification.read_at = datetime.now(timezone.utc)
+        db.commit()
+    return {"id": notification.id, "read": True}

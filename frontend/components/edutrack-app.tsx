@@ -1,26 +1,181 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import { Activity, AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, Bell, BookOpen, CalendarCheck2, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, CircleHelp, ClipboardList, CloudUpload, Command, Download, FileBarChart2, FileSpreadsheet, Filter, GraduationCap, LayoutDashboard, LogOut, Menu, MoreHorizontal, Plus, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Users, X } from "lucide-react"
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
-import { activity, performanceTrend, students, subjects, type Role, type Student } from "@/lib/edutrack-data"
-import { downloadAttendanceTemplate as downloadAttendanceTemplateRequest, getAttendance as getAttendanceRequest, importAttendance as importAttendanceRequest, saveAttendance as saveAttendanceRequest } from "@/lib/api"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import {
+  Activity,
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
+  BarChart3,
+  Bell,
+  CalendarCheck2,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsUpDown,
+  CircleHelp,
+  ClipboardList,
+  CloudUpload,
+  Command,
+  Download,
+  FileBarChart2,
+  FileSpreadsheet,
+  Filter,
+  GraduationCap,
+  LayoutDashboard,
+  LogIn,
+  LogOut,
+  Menu,
+  MoreHorizontal,
+  Plus,
+  Search,
+  Settings,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Users,
+  X,
+} from "lucide-react"
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts"
+import {
+  activity,
+  performanceTrend,
+  students as demoStudents,
+  subjects as demoSubjects,
+  type Role,
+  type Student,
+} from "@/lib/edutrack-data"
+import {
+  checkHealth,
+  createStudent as createStudentRequest,
+  downloadAttendanceTemplate as downloadAttendanceTemplateRequest,
+  getAttendance as getAttendanceRequest,
+  getCurrentUser,
+  getDepartmentOverview,
+  getMarks as getMarksRequest,
+  getNotifications as getNotificationsRequest,
+  getRiskAnalysis,
+  getStoredToken,
+  getStudentDashboard,
+  getStudentProfile,
+  importAttendance as importAttendanceRequest,
+  listStudents as listStudentsRequest,
+  listSubjects as listSubjectsRequest,
+  loginUser,
+  markAllNotificationsRead,
+  saveAttendance as saveAttendanceRequest,
+  saveMark as saveMarkRequest,
+  setStoredToken,
+  type ApiMark,
+  type ApiNotification,
+  type ApiRole,
+  type ApiStudent,
+  type ApiSubject,
+  type AuthUser,
+  type DepartmentOverviewResponse,
+  type RiskItem,
+  type StudentProfileResponse,
+} from "@/lib/api"
+
+type LiveStudentRow = Student & { factors?: string[] }
 
 const navItems = [
-  { name: "Overview", icon: LayoutDashboard }, { name: "Students", icon: Users }, { name: "Attendance", icon: CalendarCheck2 }, { name: "Internal Marks", icon: ClipboardList }, { name: "Academic Risk", icon: ShieldCheck }, { name: "Analytics", icon: BarChart3 }, { name: "Reports", icon: FileBarChart2 }, { name: "Notifications", icon: Bell },
+  { name: "Overview", icon: LayoutDashboard },
+  { name: "Students", icon: Users },
+  { name: "Attendance", icon: CalendarCheck2 },
+  { name: "Internal Marks", icon: ClipboardList },
+  { name: "Academic Risk", icon: ShieldCheck },
+  { name: "Analytics", icon: BarChart3 },
+  { name: "Reports", icon: FileBarChart2 },
+  { name: "Notifications", icon: Bell },
 ]
-const riskColor: Record<string, string> = { Low: "risk-low", Medium: "risk-medium", High: "risk-high" }
+
+const riskColor: Record<string, string> = {
+  Low: "risk-low",
+  Medium: "risk-medium",
+  High: "risk-high",
+}
+
+const subjectPalette = ["#5078f2", "#27a98a", "#9b70db", "#e3a43b", "#e37b70"]
+
+function apiRoleToUiRole(role: ApiRole): Role {
+  if (role === "hod") return "HOD"
+  if (role === "advisor") return "Class Advisor"
+  if (role === "teacher") return "Subject Teacher"
+  return "Student"
+}
+
+function apiRiskToShort(level: RiskItem["risk_level"]): "Low" | "Medium" | "High" {
+  if (level === "High Risk") return "High"
+  if (level === "Medium Risk") return "Medium"
+  return "Low"
+}
+
+function pctToCgpa(pct: number): number {
+  if (pct >= 90) return 10
+  if (pct >= 80) return 9
+  if (pct >= 70) return 8
+  if (pct >= 60) return 7
+  if (pct >= 55) return 6
+  if (pct >= 50) return 5
+  if (pct >= 40) return 4
+  return 0
+}
+
+function initialsOf(name: string): string {
+  return name
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((x) => x[0]?.toUpperCase() ?? "")
+    .join("")
+}
 
 export function EduTrackApp() {
   const [role, setRole] = useState<Role>("HOD")
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null)
+  const [apiConnected, setApiConnected] = useState<boolean>(false)
+  const [showLoginModal, setShowLoginModal] = useState(false)
+  const [loginEmail, setLoginEmail] = useState("hod@edutrack.demo.invalid")
+  const [loginPassword, setLoginPassword] = useState("DemoPass123!")
+  const [loginBusy, setLoginBusy] = useState(false)
+
   const [page, setPage] = useState("Overview")
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
   const [query, setQuery] = useState("")
   const [riskFilter, setRiskFilter] = useState("All risk")
+
+  // Live backend state
+  const [apiStudents, setApiStudents] = useState<ApiStudent[]>([])
+  const [apiSubjects, setApiSubjects] = useState<ApiSubject[]>([])
+  const [riskItems, setRiskItems] = useState<RiskItem[]>([])
+  const [overviewData, setOverviewData] = useState<DepartmentOverviewResponse | null>(null)
+  const [studentSelfData, setStudentSelfData] = useState<StudentProfileResponse | null>(null)
+  const [apiMarks, setApiMarks] = useState<ApiMark[]>([])
+  const [apiNotifications, setApiNotifications] = useState<ApiNotification[]>([])
+
+  // Attendance state
   const [attendanceMode, setAttendanceMode] = useState<"Manual entry" | "Excel upload">("Manual entry")
-  const [attendance, setAttendance] = useState<Record<string, boolean>>(() => Object.fromEntries(students.map((student, i) => [student.usn, i % 9 !== 0])))
-  const [attendanceSubject, setAttendanceSubject] = useState(subjects[0].code)
+  const [attendance, setAttendance] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(demoStudents.map((student, i) => [student.usn, i % 9 !== 0])),
+  )
+  const [attendanceSubject, setAttendanceSubject] = useState(demoSubjects[0].code)
   const [attendanceDate, setAttendanceDate] = useState("2026-11-24")
   const [uploadFile, setUploadFile] = useState<File | null>(null)
   const [savingAttendance, setSavingAttendance] = useState(false)
@@ -28,125 +183,3034 @@ export function EduTrackApp() {
   const [selectedFile, setSelectedFile] = useState("")
   const [imported, setImported] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
+
+  // Modals & drawers
   const [toastMessage, setToastMessage] = useState("")
   const [sortBy, setSortBy] = useState<"name" | "attendance">("name")
   const [pageIndex, setPageIndex] = useState(0)
-  const [studentDetail, setStudentDetail] = useState<Student | null>(null)
+  const [studentDetail, setStudentDetail] = useState<LiveStudentRow | null>(null)
+  const [drawerProfile, setDrawerProfile] = useState<StudentProfileResponse | null>(null)
+  const [showAddStudentModal, setShowAddStudentModal] = useState(false)
+  const [newStudentUsn, setNewStudentUsn] = useState("")
+  const [newStudentName, setNewStudentName] = useState("")
+  const [newStudentEmail, setNewStudentEmail] = useState("")
+  const [newStudentSem, setNewStudentSem] = useState(5)
+
+  const [showAddMarkModal, setShowAddMarkModal] = useState(false)
+  const [markUsn, setMarkUsn] = useState("4AD23CS001")
+  const [markSubject, setMarkSubject] = useState("CS501")
+  const [markAssessment, setMarkAssessment] = useState("IA 1")
+  const [markObtained, setMarkObtained] = useState("24")
+  const [markMax, setMarkMax] = useState("30")
+
   const [calcCredits, setCalcCredits] = useState([3, 4, 3])
   const [calcGrades, setCalcGrades] = useState([8, 9, 7])
   const [notificationOpen, setNotificationOpen] = useState(false)
 
+  const notify = useCallback((message: string) => {
+    setToastMessage(message)
+    window.setTimeout(() => setToastMessage(""), 3500)
+  }, [])
+
+  const loadBackendData = useCallback(async (currentUser: AuthUser | null) => {
+    try {
+      const health = await checkHealth()
+      setApiConnected(health.database === "connected")
+    } catch {
+      setApiConnected(false)
+      return
+    }
+
+    try {
+      const [studs, subjs] = await Promise.all([listStudentsRequest(), listSubjectsRequest()])
+      setApiStudents(studs)
+      setApiSubjects(subjs)
+      if (studs.length) {
+        setAttendance((prev) => {
+          const next = { ...prev }
+          for (const s of studs) {
+            if (next[s.usn] === undefined) next[s.usn] = true
+          }
+          return next
+        })
+      }
+      if (subjs.length && !subjs.some((s) => s.code === attendanceSubject)) {
+        setAttendanceSubject(subjs[0].code)
+      }
+    } catch {
+      // Keep fallback demo list if fetch fails
+    }
+
+    if (!currentUser) {
+      setOverviewData(null)
+      setRiskItems([])
+      setApiMarks([])
+      setApiNotifications([])
+      setStudentSelfData(null)
+      return
+    }
+
+    try {
+      const notifs = await getNotificationsRequest()
+      setApiNotifications(notifs)
+    } catch {
+      // Ignore notification fetch failure
+    }
+
+    if (currentUser.role === "student") {
+      try {
+        const [dash, marks] = await Promise.all([getStudentDashboard(), getMarksRequest()])
+        setStudentSelfData(dash)
+        setApiMarks(marks)
+      } catch {
+        // Student might not be linked yet
+      }
+      return
+    }
+
+    try {
+      const [overview, risk, marks] = await Promise.all([
+        getDepartmentOverview(),
+        getRiskAnalysis(),
+        getMarksRequest(),
+      ])
+      setOverviewData(overview)
+      setRiskItems(risk.students)
+      setApiMarks(marks)
+    } catch {
+      // Fallback gracefully
+    }
+  }, [attendanceSubject])
+
+  useEffect(() => {
+    let active = true
+    const init = async () => {
+      const token = getStoredToken()
+      if (token) {
+        try {
+          const me = await getCurrentUser()
+          if (!active) return
+          setAuthUser(me)
+          setRole(apiRoleToUiRole(me.role))
+          await loadBackendData(me)
+          return
+        } catch {
+          setStoredToken(null)
+        }
+      }
+      if (active) {
+        setAuthUser(null)
+        await loadBackendData(null)
+      }
+    }
+    void init()
+    return () => {
+      active = false
+    }
+  }, [loadBackendData])
+
   useEffect(() => {
     if (page !== "Attendance") return
     let active = true
-    getAttendanceRequest({ subject_code: attendanceSubject, session_date: attendanceDate }).then(result => {
-      if (!active) return
-      if (result.records.length) {
-        setAttendance(Object.fromEntries(result.records.map(record => [record.usn, record.present])))
-        setSaved(true)
-      } else {
-        setSaved(false)
+    getAttendanceRequest({ subject_code: attendanceSubject, session_date: attendanceDate })
+      .then((result) => {
+        if (!active) return
+        if (result.records.length) {
+          setAttendance((prev) => ({
+            ...prev,
+            ...Object.fromEntries(result.records.map((record) => [record.usn, record.present])),
+          }))
+          setSaved(true)
+        } else {
+          setSaved(false)
+        }
+      })
+      .catch((error) => {
+        if (active) notify(error instanceof Error ? error.message : "Could not load attendance.")
+      })
+    return () => {
+      active = false
+    }
+  }, [page, attendanceSubject, attendanceDate, notify])
+
+  useEffect(() => {
+    if (!studentDetail || !authUser) {
+      setDrawerProfile(null)
+      return
+    }
+    let active = true
+    getStudentProfile(studentDetail.usn)
+      .then((profile) => {
+        if (active) setDrawerProfile(profile)
+      })
+      .catch(() => {
+        if (active) setDrawerProfile(null)
+      })
+    return () => {
+      active = false
+    }
+  }, [studentDetail, authUser])
+
+  const liveStudents: LiveStudentRow[] = useMemo(() => {
+    if (!apiStudents.length) return demoStudents
+    const riskByUsn = new Map(riskItems.map((r) => [r.usn, r]))
+    const demoByUsn = new Map(demoStudents.map((d) => [d.usn, d]))
+    return apiStudents.map((s) => {
+      const r = riskByUsn.get(s.usn)
+      const d = demoByUsn.get(s.usn)
+      const att = r?.attendance_pct ?? d?.attendance ?? 0
+      const internal = r?.avg_marks_pct ?? d?.internal ?? 0
+      const cgpa = r?.avg_marks_pct != null ? pctToCgpa(r.avg_marks_pct) : d?.cgpa ?? 0
+      const risk = r ? apiRiskToShort(r.risk_level) : d?.risk ?? "Low"
+      return {
+        usn: s.usn,
+        name: s.full_name,
+        email: s.email,
+        attendance: Math.round(att),
+        internal: Math.round(internal),
+        cgpa,
+        risk,
+        semester: s.semester,
+        initials: initialsOf(s.full_name),
+        factors: r?.factors,
       }
-    }).catch(error => {
-      if (active) notify(error instanceof Error ? error.message : "Could not load attendance.")
     })
-    return () => { active = false }
-  }, [page, attendanceSubject, attendanceDate])
+  }, [apiStudents, riskItems])
+
+  const liveSubjects = useMemo(() => {
+    if (!apiSubjects.length) return demoSubjects
+    const overviewByCode = new Map((overviewData?.subjects ?? []).map((s) => [s.code, s]))
+    const demoByCode = new Map(demoSubjects.map((s) => [s.code, s]))
+    return apiSubjects.map((s, idx) => {
+      const ov = overviewByCode.get(s.code)
+      const dm = demoByCode.get(s.code)
+      return {
+        code: s.code,
+        name: s.name,
+        teacher: dm?.teacher ?? "Department Faculty",
+        average: Math.round(ov?.average_marks_pct ?? dm?.average ?? 0),
+        attendance: Math.round(ov?.attendance_pct ?? dm?.attendance ?? 0),
+        color: dm?.color ?? subjectPalette[idx % subjectPalette.length],
+      }
+    })
+  }, [apiSubjects, overviewData])
 
   const visibleStudents = useMemo(() => {
-    let list = students.filter(s => `${s.name} ${s.usn}`.toLowerCase().includes(query.toLowerCase()))
-    if (riskFilter !== "All risk") list = list.filter(s => s.risk === riskFilter)
-    return [...list].sort((a, b) => sortBy === "name" ? a.name.localeCompare(b.name) : a.attendance - b.attendance)
-  }, [query, riskFilter, sortBy])
-  const presentCount = Object.values(attendance).filter(Boolean).length
-  const totalPages = Math.ceil(visibleStudents.length / 8)
+    let list = liveStudents.filter((s) =>
+      `${s.name} ${s.usn}`.toLowerCase().includes(query.toLowerCase()),
+    )
+    if (riskFilter !== "All risk") list = list.filter((s) => s.risk === riskFilter)
+    return [...list].sort((a, b) =>
+      sortBy === "name" ? a.name.localeCompare(b.name) : a.attendance - b.attendance,
+    )
+  }, [liveStudents, query, riskFilter, sortBy])
+
+  const totalStudentCount = liveStudents.length
+  const presentCount = liveStudents.filter((s) => attendance[s.usn]).length
   const currentStudents = visibleStudents.slice(pageIndex * 8, pageIndex * 8 + 8)
   const roleName = role === "HOD" ? "Head of Department" : role
-  const greeting = role === "Student" ? "Good morning, Ananya" : role === "Subject Teacher" ? "Good morning, Priya" : role === "Class Advisor" ? "Good morning, Kiran" : "Good morning, HOD"
+  const greeting =
+    role === "Student"
+      ? `Good morning, ${studentSelfData?.student.full_name.split(" ")[0] ?? "Ananya"}`
+      : role === "Subject Teacher"
+        ? "Good morning, Priya"
+        : role === "Class Advisor"
+          ? "Good morning, Kiran"
+          : "Good morning, HOD"
 
-  const notify = (message: string) => { setToastMessage(message); window.setTimeout(() => setToastMessage(""), 3200) }
-  const changePage = (next: string) => { setPage(next); setMobileNav(false); setPageIndex(0) }
-  const downloadTemplate = async () => {
-    try { await downloadAttendanceTemplateRequest() }
-    catch (error) { notify(error instanceof Error ? error.message : "Could not download the template.") }
+  const riskCounts = useMemo(() => {
+    if (overviewData) {
+      return {
+        Low: overviewData.risk_distribution["Low Risk"] ?? 0,
+        Medium: overviewData.risk_distribution["Medium Risk"] ?? 0,
+        High: overviewData.risk_distribution["High Risk"] ?? 0,
+      }
+    }
+    return {
+      Low: liveStudents.filter((s) => s.risk === "Low").length,
+      Medium: liveStudents.filter((s) => s.risk === "Medium").length,
+      High: liveStudents.filter((s) => s.risk === "High").length,
+    }
+  }, [overviewData, liveStudents])
+
+  const atRiskTotal = riskCounts.Medium + riskCounts.High
+  const unreadNotifCount = apiNotifications.filter((n) => !n.read).length
+
+  const changePage = (next: string) => {
+    setPage(next)
+    setMobileNav(false)
+    setPageIndex(0)
   }
-  const handleFile = (file?: File) => { if (!file) return; if (!/\.xlsx$/i.test(file.name)) { notify("Please choose an .xlsx file."); return }; setUploadFile(file); setSelectedFile(file.name); setImported(false) }
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setLoginBusy(true)
+    try {
+      await loginUser(loginEmail.trim(), loginPassword)
+      const me = await getCurrentUser()
+      setAuthUser(me)
+      setRole(apiRoleToUiRole(me.role))
+      setPage("Overview")
+      setShowLoginModal(false)
+      await loadBackendData(me)
+      notify(`Signed in as ${me.email} (${apiRoleToUiRole(me.role)}).`)
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Sign in failed.")
+    } finally {
+      setLoginBusy(false)
+    }
+  }
+
+  const handleLogout = async () => {
+    setStoredToken(null)
+    setAuthUser(null)
+    await loadBackendData(null)
+    setPage("Overview")
+    notify("Signed out. Switched back to demo preview.")
+  }
+
+  const handleAddStudent = async (e: React.FormEvent) => {
+    e.preventDefault()
+    try {
+      const created = await createStudentRequest({
+        usn: newStudentUsn.trim().toUpperCase(),
+        full_name: newStudentName.trim(),
+        email: newStudentEmail.trim(),
+        semester: newStudentSem,
+      })
+      setShowAddStudentModal(false)
+      setNewStudentUsn("")
+      setNewStudentName("")
+      setNewStudentEmail("")
+      await loadBackendData(authUser)
+      notify(`Added student ${created.full_name} (${created.usn}).`)
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not add student.")
+    }
+  }
+
+  const handleSaveMark = async (e: React.FormEvent) => {
+    e.preventDefault()
+    try {
+      const savedMark = await saveMarkRequest({
+        usn: markUsn,
+        subject_code: markSubject,
+        assessment_name: markAssessment,
+        marks_obtained: Number(markObtained),
+        max_marks: Number(markMax),
+      })
+      setShowAddMarkModal(false)
+      await loadBackendData(authUser)
+      notify(`Saved ${savedMark.assessment_name} marks for ${savedMark.usn ?? markUsn} (${savedMark.subject_code ?? markSubject}).`)
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not save marks.")
+    }
+  }
+
+  const downloadTemplate = async () => {
+    try {
+      await downloadAttendanceTemplateRequest()
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not download the template.")
+    }
+  }
+
+  const handleFile = (file?: File) => {
+    if (!file) return
+    if (!/\.xlsx$/i.test(file.name)) {
+      notify("Please choose an .xlsx file.")
+      return
+    }
+    setUploadFile(file)
+    setSelectedFile(file.name)
+    setImported(false)
+  }
+
   const saveAttendance = async () => {
     setSavingAttendance(true)
     try {
-      const result = await saveAttendanceRequest({ subject_code: attendanceSubject, session_date: attendanceDate, records: Object.entries(attendance).map(([usn, present]) => ({ usn, present })) })
+      const result = await saveAttendanceRequest({
+        subject_code: attendanceSubject,
+        session_date: attendanceDate,
+        records: liveStudents.map((s) => ({ usn: s.usn, present: Boolean(attendance[s.usn]) })),
+      })
       setSaved(true)
       setShowConfirm(false)
       notify(`${result.created} attendance records saved to the database.`)
+      await loadBackendData(authUser)
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not save attendance.")
-    } finally { setSavingAttendance(false) }
+    } finally {
+      setSavingAttendance(false)
+    }
   }
+
   const importSelectedAttendance = async () => {
     if (!uploadFile) return notify("Choose an Excel workbook first.")
     try {
-      const result = await importAttendanceRequest({ subject_code: attendanceSubject, session_date: attendanceDate, file: uploadFile })
+      const result = await importAttendanceRequest({
+        subject_code: attendanceSubject,
+        session_date: attendanceDate,
+        file: uploadFile,
+      })
       setImported(false)
       setSelectedFile("")
       setUploadFile(null)
       notify(`${result.created} Excel attendance records saved to the database.`)
-    } catch (error) { notify(error instanceof Error ? error.message : "Excel import failed.") }
+      await loadBackendData(authUser)
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Excel import failed.")
+    }
   }
 
-  return <div className="app-frame">
-    <aside className={`sidebar ${collapsed ? "sidebar-collapsed" : ""} ${mobileNav ? "sidebar-mobile-open" : ""}`}>
-      <div className="brand"><div className="brand-mark"><GraduationCap size={19} strokeWidth={2.3} /></div>{!collapsed && <div className="brand-name">edutrack<span>AI</span></div>}<button className="sidebar-toggle" aria-label="Collapse sidebar" onClick={() => setCollapsed(!collapsed)}><ChevronLeft size={16} /></button></div>
-      {!collapsed && <div className="workspace-switch"><div className="workspace-avatar">C</div><div className="workspace-copy"><strong>Computer Science</strong><span>Academic year 2026–27</span></div><ChevronsUpDown size={15} /></div>}
-      <div className="nav-label">WORKSPACE</div>
-      <nav className="nav-list" aria-label="Main navigation">{navItems.filter(item => role !== "Student" || ["Overview", "Attendance", "Internal Marks", "Analytics", "Notifications"].includes(item.name)).map(item => <button key={item.name} onClick={() => changePage(item.name)} className={`nav-item ${page === item.name ? "nav-active" : ""}`} title={collapsed ? item.name : undefined}><item.icon size={17} strokeWidth={1.8} /><span>{item.name}</span>{item.name === "Academic Risk" && !collapsed && <span className="nav-count">12</span>}</button>)}</nav>
-      {!collapsed && <><div className="nav-label nav-label-bottom">MANAGE</div><button className="nav-item" onClick={() => changePage("Settings")}><Settings size={17} /><span>Settings</span></button></>}
-      <div className="sidebar-spacer" />
-      {!collapsed && <div className="sidebar-help"><div className="help-icon"><CircleHelp size={16} /></div><div><strong>Need a hand?</strong><span>Visit our help center</span></div><ArrowRight size={14} /></div>}
-      <div className="sidebar-profile"><div className="avatar avatar-dark">{role === "Student" ? "AR" : role === "Subject Teacher" ? "PN" : "RK"}</div>{!collapsed && <><div className="profile-copy"><strong>{role === "Student" ? "Ananya Rao" : role === "Subject Teacher" ? "Dr. Priya Nair" : "Rohan Kumar"}</strong><span>{roleName}</span></div><button className="icon-button profile-more" aria-label="Profile menu"><MoreHorizontal size={18} /></button></>}</div>
-    </aside>
+  return (
+    <div className="app-frame">
+      <aside className={`sidebar ${collapsed ? "sidebar-collapsed" : ""} ${mobileNav ? "sidebar-mobile-open" : ""}`}>
+        <div className="brand">
+          <div className="brand-mark">
+            <GraduationCap size={19} strokeWidth={2.3} />
+          </div>
+          {!collapsed && (
+            <div className="brand-name">
+              edutrack<span>AI</span>
+            </div>
+          )}
+          <button className="sidebar-toggle" aria-label="Collapse sidebar" onClick={() => setCollapsed(!collapsed)}>
+            <ChevronLeft size={16} />
+          </button>
+        </div>
+        {!collapsed && (
+          <div className="workspace-switch">
+            <div className="workspace-avatar">C</div>
+            <div className="workspace-copy">
+              <strong>Computer Science</strong>
+              <span>Academic year 2026–27</span>
+            </div>
+            <ChevronsUpDown size={15} />
+          </div>
+        )}
+        <div className="nav-label">WORKSPACE</div>
+        <nav className="nav-list" aria-label="Main navigation">
+          {navItems
+            .filter(
+              (item) =>
+                role !== "Student" ||
+                ["Overview", "Attendance", "Internal Marks", "Analytics", "Notifications"].includes(item.name),
+            )
+            .map((item) => (
+              <button
+                key={item.name}
+                onClick={() => changePage(item.name)}
+                className={`nav-item ${page === item.name ? "nav-active" : ""}`}
+                title={collapsed ? item.name : undefined}
+              >
+                <item.icon size={17} strokeWidth={1.8} />
+                <span>{item.name}</span>
+                {item.name === "Academic Risk" && !collapsed && (
+                  <span className="nav-count">{atRiskTotal}</span>
+                )}
+              </button>
+            ))}
+        </nav>
+        {!collapsed && (
+          <>
+            <div className="nav-label nav-label-bottom">MANAGE</div>
+            <button className={`nav-item ${page === "Settings" ? "nav-active" : ""}`} onClick={() => changePage("Settings")}>
+              <Settings size={17} />
+              <span>Settings</span>
+            </button>
+          </>
+        )}
+        <div className="sidebar-spacer" />
+        {!collapsed && (
+          <div className="sidebar-help">
+            <div className="help-icon">
+              <CircleHelp size={16} />
+            </div>
+            <div>
+              <strong>{authUser ? "Authenticated" : "Demo Preview"}</strong>
+              <span>{authUser ? authUser.email : "Sign in for live analytics"}</span>
+            </div>
+            <ArrowRight size={14} />
+          </div>
+        )}
+        <div className="sidebar-profile">
+          <div className="avatar avatar-dark">
+            {role === "Student" ? "AR" : role === "Subject Teacher" ? "PN" : "RK"}
+          </div>
+          {!collapsed && (
+            <>
+              <div className="profile-copy">
+                <strong>
+                  {authUser
+                    ? authUser.email.split("@")[0]
+                    : role === "Student"
+                      ? "Ananya Rao"
+                      : role === "Subject Teacher"
+                        ? "Dr. Priya Nair"
+                        : "Rohan Kumar"}
+                </strong>
+                <span>{roleName}</span>
+              </div>
+              <button
+                className="icon-button profile-more"
+                aria-label={authUser ? "Sign out" : "Sign in"}
+                onClick={() => (authUser ? void handleLogout() : setShowLoginModal(true))}
+              >
+                {authUser ? <LogOut size={16} /> : <LogIn size={16} />}
+              </button>
+            </>
+          )}
+        </div>
+      </aside>
 
-    <section className="main-shell">
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMobileNav(!mobileNav)}><Menu size={19} /></button><div className="breadcrumbs"><span>EduTrack</span><span className="crumb-slash">/</span><strong>{page}</strong></div></div><div className="topbar-actions"><div className="role-switch"><span>View as</span><select aria-label="Choose demo role" value={role} onChange={e => { setRole(e.target.value as Role); setPage("Overview") }}><option>HOD</option><option>Class Advisor</option><option>Subject Teacher</option><option>Student</option></select><ChevronDown size={13} /></div><button className="top-search" onClick={() => document.getElementById("student-search")?.focus()}><Search size={15} /><span>Search anything...</span><kbd>⌘ K</kbd></button><div className="notification-wrap"><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setNotificationOpen(!notificationOpen)}><Bell size={18} /><i /></button>{notificationOpen && <div className="notification-popover"><div className="popover-heading"><strong>Notifications</strong><button onClick={() => setNotificationOpen(false)} aria-label="Close"><X size={15} /></button></div><div className="popover-note"><span className="notice-dot notice-red" /><div><strong>Attendance below 85%</strong><small>Aarav Sharma · Data Mining · 12 min ago</small></div></div><div className="popover-note"><span className="notice-dot notice-blue" /><div><strong>Marks uploaded</strong><small>Cloud Computing · 3 hrs ago</small></div></div><button className="popover-link" onClick={() => { changePage("Notifications"); setNotificationOpen(false) }}>View all notifications <ArrowRight size={13} /></button></div>}</div><div className="avatar avatar-top">{role === "Student" ? "AR" : role === "Subject Teacher" ? "PN" : "RK"}</div></div></header>
+      <section className="main-shell">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMobileNav(!mobileNav)}>
+              <Menu size={19} />
+            </button>
+            <div className="breadcrumbs">
+              <span>EduTrack</span>
+              <span className="crumb-slash">/</span>
+              <strong>{page}</strong>
+            </div>
+          </div>
+          <div className="topbar-actions">
+            {authUser ? (
+              <button className="button button-outline button-small" onClick={() => void handleLogout()}>
+                <LogOut size={13} /> {role} · Sign out
+              </button>
+            ) : (
+              <>
+                <div className="role-switch">
+                  <span>View as</span>
+                  <select
+                    aria-label="Choose demo role"
+                    value={role}
+                    onChange={(e) => {
+                      setRole(e.target.value as Role)
+                      setPage("Overview")
+                    }}
+                  >
+                    <option>HOD</option>
+                    <option>Class Advisor</option>
+                    <option>Subject Teacher</option>
+                    <option>Student</option>
+                  </select>
+                  <ChevronDown size={13} />
+                </div>
+                <button className="button button-primary button-small" onClick={() => setShowLoginModal(true)}>
+                  <LogIn size={13} /> Sign in
+                </button>
+              </>
+            )}
+            <button className="top-search" onClick={() => document.getElementById("student-search")?.focus()}>
+              <Search size={15} />
+              <span>Search anything...</span>
+              <kbd>⌘ K</kbd>
+            </button>
+            <div className="notification-wrap">
+              <button
+                className="icon-button notification-button"
+                aria-label="Notifications"
+                onClick={() => setNotificationOpen(!notificationOpen)}
+              >
+                <Bell size={18} />
+                {(unreadNotifCount > 0 || !authUser) && <i />}
+              </button>
+              {notificationOpen && (
+                <div className="notification-popover">
+                  <div className="popover-heading">
+                    <strong>Notifications</strong>
+                    <button onClick={() => setNotificationOpen(false)} aria-label="Close">
+                      <X size={15} />
+                    </button>
+                  </div>
+                  {authUser && apiNotifications.length > 0 ? (
+                    apiNotifications.slice(0, 3).map((n) => (
+                      <div className="popover-note" key={n.id}>
+                        <span className={`notice-dot ${n.read ? "notice-blue" : "notice-red"}`} />
+                        <div>
+                          <strong>{n.title}</strong>
+                          <small>{n.body}</small>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <>
+                      <div className="popover-note">
+                        <span className="notice-dot notice-red" />
+                        <div>
+                          <strong>Attendance below 85%</strong>
+                          <small>Aarav Sharma · Data Mining · 12 min ago</small>
+                        </div>
+                      </div>
+                      <div className="popover-note">
+                        <span className="notice-dot notice-blue" />
+                        <div>
+                          <strong>Marks uploaded</strong>
+                          <small>Cloud Computing · 3 hrs ago</small>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                  <button
+                    className="popover-link"
+                    onClick={() => {
+                      changePage("Notifications")
+                      setNotificationOpen(false)
+                    }}
+                  >
+                    View all notifications <ArrowRight size={13} />
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="avatar avatar-top">
+              {role === "Student" ? "AR" : role === "Subject Teacher" ? "PN" : "RK"}
+            </div>
+          </div>
+        </header>
 
-      <main className="content-area">
-        {page === "Overview" && <>
-          <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot" />ACADEMIC YEAR 2026–27 <span className="eyebrow-separator">·</span> SEMESTER 5</div><h1>{greeting}<span className="wave">,</span></h1><p>{role === "Student" ? "Here’s your academic progress at a glance." : "Here’s an overview of your department’s academic performance."}</p></div><button className="button button-outline date-button"><CalendarCheck2 size={15} /> Last 30 days <ChevronDown size={14} /></button></div>
-          {role === "Student" ? <StudentOverview calcCredits={calcCredits} setCalcCredits={setCalcCredits} calcGrades={calcGrades} setCalcGrades={setCalcGrades} /> : <>
-          <section className="metrics-grid" aria-label="Academic metrics"><MetricCard icon={<Users size={18} />} label="Total students" value="58" trend="4 new this semester" trendKind="neutral" tone="blue" /><MetricCard icon={<GraduationCap size={19} />} label="Class average CGPA" value="7.82" trend="0.24 from last semester" trendKind="positive" tone="purple" /><MetricCard icon={<CalendarCheck2 size={18} />} label="Attendance alerts" value="04" trend="Students below 85%" trendKind="negative" tone="amber" /><MetricCard icon={<ShieldCheck size={18} />} label="Students at risk" value="12" trend="3 high · 9 medium risk" trendKind="negative" tone="red" /></section>
-          <section className="dashboard-grid"><div className="panel performance-panel"><div className="panel-heading"><div><h2>Academic performance</h2><p>Class average across the semester</p></div><button className="select-like">This semester <ChevronDown size={13} /></button></div><div className="chart-summary"><strong>72.4<span>%</span></strong><span className="chart-up"><ArrowUpRight size={14} /> 6.2%</span><small>vs. previous semester</small></div><div className="performance-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={performanceTrend} margin={{ top: 10, right: 5, left: -22, bottom: 0 }}><defs><linearGradient id="fillPerformance" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#5279ef" stopOpacity={0.16} /><stop offset="95%" stopColor="#5279ef" stopOpacity={0.01} /></linearGradient></defs><CartesianGrid vertical={false} stroke="#eef0f4" strokeDasharray="3 4" /><XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} dy={10} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} domain={[50, 100]} ticks={[50, 60, 70, 80, 90, 100]} /><Tooltip contentStyle={{ borderRadius: 10, border: "1px solid #eaedf2", fontSize: 12 }} /><Area type="monotone" dataKey="average" stroke="#5279ef" strokeWidth={2.5} fill="url(#fillPerformance)" activeDot={{ r: 5, fill: "#5279ef", stroke: "#fff", strokeWidth: 2 }} /></AreaChart></ResponsiveContainer></div><div className="chart-legend"><span><i className="legend-blue" /> Class average</span><span className="chart-legend-muted">Out of 100</span></div></div>
-          <div className="panel risk-panel"><div className="panel-heading"><div><h2>Academic risk</h2><p>Student distribution by risk level</p></div><button className="icon-button"><MoreHorizontal size={18} /></button></div><div className="risk-chart-wrap"><div className="risk-chart"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={[{ name: "Low risk", value: 46, color: "#43b58e" }, { name: "Medium risk", value: 9, color: "#efb649" }, { name: "High risk", value: 3, color: "#e67570" }]} dataKey="value" innerRadius={56} outerRadius={76} paddingAngle={3} stroke="none" startAngle={90} endAngle={-270}>{[{ color: "#43b58e" }, { color: "#efb649" }, { color: "#e67570" }].map((item, i) => <Cell key={i} fill={item.color} />)}</Pie></PieChart></ResponsiveContainer></div><div className="risk-center"><strong>58</strong><span>students</span></div></div><div className="risk-legend"><div><span><i className="risk-dot" style={{ background: "#43b58e" }} />Low risk</span><strong>46</strong></div><div><span><i className="risk-dot" style={{ background: "#efb649" }} />Medium</span><strong>09</strong></div><div><span><i className="risk-dot" style={{ background: "#e67570" }} />High risk</span><strong>03</strong></div></div><button className="text-link" onClick={() => changePage("Academic Risk")}>View risk analysis <ArrowRight size={14} /></button></div></section>
-          <section className="dashboard-grid lower-grid"><div className="panel subject-panel"><div className="panel-heading"><div><h2>Subject performance</h2><p>Average internal assessment score by subject</p></div><button className="text-link" onClick={() => changePage("Analytics")}>View analytics <ArrowRight size={14} /></button></div><div className="subject-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={subjects} margin={{ top: 8, right: 12, left: -24, bottom: 0 }} barSize={26}><CartesianGrid vertical={false} stroke="#eef0f4" strokeDasharray="3 4" /><XAxis dataKey="code" axisLine={false} tickLine={false} tick={{ fill: "#8791a2", fontSize: 10 }} dy={8} /><YAxis domain={[0, 100]} axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 10 }} /><Tooltip contentStyle={{ borderRadius: 10, border: "1px solid #eaedf2", fontSize: 12 }} /><Bar dataKey="average" radius={[5, 5, 0, 0]}>{subjects.map(s => <Cell key={s.code} fill={s.color} />)}</Bar></BarChart></ResponsiveContainer></div><div className="subject-rows">{subjects.slice(0, 3).map(s => <div className="subject-row" key={s.code}><span className="subject-color" style={{ background: s.color }} /><strong>{s.name}</strong><span>{s.code}</span><b>{s.average}%</b></div>)}</div></div><div className="panel activity-panel"><div className="panel-heading"><div><h2>Recent activity</h2><p>Latest updates from your department</p></div><button className="icon-button"><MoreHorizontal size={18} /></button></div><div className="activity-list">{activity.map((item, i) => <div className="activity-item" key={item.title}><div className={`activity-icon activity-${item.type}`}>{item.type === "upload" ? <CloudUpload size={15} /> : item.type === "alert" ? <AlertTriangle size={15} /> : item.type === "marks" ? <ClipboardList size={15} /> : <Activity size={15} />}</div><div className="activity-copy"><strong>{item.title}</strong><span>{item.detail}</span></div><time>{item.time}</time></div>)}</div><button className="activity-footer" onClick={() => changePage("Notifications")}>View all activity <ArrowRight size={14} /></button></div></section>
-          <section className="panel student-panel"><div className="panel-heading student-panel-heading"><div><h2>Student overview</h2><p>Monitor student progress and academic standing</p></div><button className="button button-outline button-small" onClick={() => changePage("Students")}><Users size={14} /> All students <ArrowRight size={14} /></button></div><div className="table-controls"><div className="search-field"><Search size={15} /><input id="student-search" placeholder="Search by name or USN..." value={query} onChange={e => { setQuery(e.target.value); setPageIndex(0) }} /></div><select className="filter-select" aria-label="Filter by risk" value={riskFilter} onChange={e => { setRiskFilter(e.target.value); setPageIndex(0) }}><option>All risk</option><option>High</option><option>Medium</option><option>Low</option></select><button className="button button-outline button-small" onClick={() => setSortBy(sortBy === "name" ? "attendance" : "name")}><SlidersHorizontal size={14} /> Sort: {sortBy === "name" ? "Name" : "Attendance"}</button><button className="icon-button filter-icon" aria-label="More filters"><Filter size={15} /></button></div><StudentTable list={currentStudents} onSelect={setStudentDetail} /></section>
-          </>}
-        </>}
-        {page === "Attendance" && <AttendancePage attendanceSubject={attendanceSubject} setAttendanceSubject={setAttendanceSubject} attendanceDate={attendanceDate} setAttendanceDate={setAttendanceDate} importSelectedAttendance={importSelectedAttendance} attendanceMode={attendanceMode} setAttendanceMode={setAttendanceMode} attendance={attendance} setAttendance={setAttendance} presentCount={presentCount} selectedFile={selectedFile} setSelectedFile={setSelectedFile} handleFile={handleFile} downloadTemplate={downloadTemplate} imported={imported} setImported={setImported} saved={saved} savingAttendance={savingAttendance} setShowConfirm={setShowConfirm} notify={notify} />}
-        {page === "Students" && <><PageIntro title="Students" subtitle="Manage student records and track academic progress." action={<button className="button button-primary" onClick={() => notify("Student creation will be available when the backend is connected.")}><Plus size={15} /> Add student</button>} /><section className="panel student-panel directory-panel"><div className="table-controls"><div className="search-field"><Search size={15} /><input placeholder="Search by name or USN..." value={query} onChange={e => setQuery(e.target.value)} /></div><select className="filter-select" value={riskFilter} onChange={e => setRiskFilter(e.target.value)}><option>All risk</option><option>High</option><option>Medium</option><option>Low</option></select><button className="button button-outline button-small"><Filter size={14} /> Filters</button></div><StudentTable list={visibleStudents.slice(pageIndex * 12, pageIndex * 12 + 12)} onSelect={setStudentDetail} /><Pagination pageIndex={pageIndex} totalPages={Math.ceil(visibleStudents.length / 12)} onChange={setPageIndex} /></section></>}
-        {page === "Internal Marks" && <MarksPage notify={notify} />}
-        {page === "Academic Risk" && <RiskPage onSelect={setStudentDetail} />}
-        {page === "Analytics" && <AnalyticsPage />}
-        {page === "Reports" && <ReportsPage notify={notify} />}
-        {page === "Notifications" && <NotificationsPage />}
-        {page === "Settings" && <SettingsPage role={role} />}
-      </main>
-      <footer className="app-footer"><span>© 2026 EduTrack AI</span><span><span className="mock-indicator" /> Demo dashboard · Attendance writes use the API</span><button onClick={() => notify("EduTrack AI · Demo environment")}>Help & feedback <ArrowRight size={12} /></button></footer>
-    </section>
+        <main className="content-area">
+          {page === "Overview" && (
+            <>
+              <div className="page-heading">
+                <div>
+                  <div className="eyebrow">
+                    <span className="eyebrow-dot" />
+                    ACADEMIC YEAR 2026–27 <span className="eyebrow-separator">·</span> SEMESTER 5
+                  </div>
+                  <h1>
+                    {greeting}
+                    <span className="wave">,</span>
+                  </h1>
+                  <p>
+                    {role === "Student"
+                      ? "Here’s your academic progress at a glance."
+                      : "Here’s an overview of your department’s academic performance."}
+                  </p>
+                </div>
+                <button className="button button-outline date-button">
+                  <CalendarCheck2 size={15} /> Last 30 days <ChevronDown size={14} />
+                </button>
+              </div>
+              {role === "Student" ? (
+                <StudentOverview
+                  profile={studentSelfData}
+                  calcCredits={calcCredits}
+                  setCalcCredits={setCalcCredits}
+                  calcGrades={calcGrades}
+                  setCalcGrades={setCalcGrades}
+                  subjects={liveSubjects}
+                />
+              ) : (
+                <>
+                  <section className="metrics-grid" aria-label="Academic metrics">
+                    <MetricCard
+                      icon={<Users size={18} />}
+                      label="Total students"
+                      value={String(overviewData?.total_students ?? totalStudentCount)}
+                      trend={overviewData ? "Synced with PostgreSQL" : "4 new this semester"}
+                      trendKind="neutral"
+                      tone="blue"
+                    />
+                    <MetricCard
+                      icon={<GraduationCap size={19} />}
+                      label="Class average CGPA"
+                      value={(overviewData?.class_average_cgpa ?? 7.82).toFixed(2)}
+                      trend={overviewData ? `Avg marks ${overviewData.average_marks_pct}%` : "0.24 from last semester"}
+                      trendKind="positive"
+                      tone="purple"
+                    />
+                    <MetricCard
+                      icon={<CalendarCheck2 size={18} />}
+                      label="Attendance alerts"
+                      value={String(overviewData?.attendance_alerts ?? 4).padStart(2, "0")}
+                      trend="Subject records below 85%"
+                      trendKind="negative"
+                      tone="amber"
+                    />
+                    <MetricCard
+                      icon={<ShieldCheck size={18} />}
+                      label="Students at risk"
+                      value={String(atRiskTotal).padStart(2, "0")}
+                      trend={`${riskCounts.High} high · ${riskCounts.Medium} medium risk`}
+                      trendKind="negative"
+                      tone="red"
+                    />
+                  </section>
+                  <section className="dashboard-grid">
+                    <div className="panel performance-panel">
+                      <div className="panel-heading">
+                        <div>
+                          <h2>Academic performance</h2>
+                          <p>Class average across the semester</p>
+                        </div>
+                        <button className="select-like">
+                          This semester <ChevronDown size={13} />
+                        </button>
+                      </div>
+                      <div className="chart-summary">
+                        <strong>
+                          {overviewData?.average_marks_pct ?? 72.4}
+                          <span>%</span>
+                        </strong>
+                        <span className="chart-up">
+                          <ArrowUpRight size={14} /> {overviewData ? `${overviewData.average_attendance_pct}% att.` : "6.2%"}
+                        </span>
+                        <small>{overviewData ? "live internal average" : "vs. previous semester"}</small>
+                      </div>
+                      <div className="performance-chart">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <AreaChart data={performanceTrend} margin={{ top: 10, right: 5, left: -22, bottom: 0 }}>
+                            <defs>
+                              <linearGradient id="fillPerformance" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor="#5279ef" stopOpacity={0.16} />
+                                <stop offset="95%" stopColor="#5279ef" stopOpacity={0.01} />
+                              </linearGradient>
+                            </defs>
+                            <CartesianGrid vertical={false} stroke="#eef0f4" strokeDasharray="3 4" />
+                            <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} dy={10} />
+                            <YAxis
+                              axisLine={false}
+                              tickLine={false}
+                              tick={{ fill: "#98a1b2", fontSize: 11 }}
+                              domain={[50, 100]}
+                              ticks={[50, 60, 70, 80, 90, 100]}
+                            />
+                            <Tooltip contentStyle={{ borderRadius: 10, border: "1px solid #eaedf2", fontSize: 12 }} />
+                            <Area
+                              type="monotone"
+                              dataKey="average"
+                              stroke="#5279ef"
+                              strokeWidth={2.5}
+                              fill="url(#fillPerformance)"
+                              activeDot={{ r: 5, fill: "#5279ef", stroke: "#fff", strokeWidth: 2 }}
+                            />
+                          </AreaChart>
+                        </ResponsiveContainer>
+                      </div>
+                      <div className="chart-legend">
+                        <span>
+                          <i className="legend-blue" /> Class average
+                        </span>
+                        <span className="chart-legend-muted">Out of 100</span>
+                      </div>
+                    </div>
+                    <div className="panel risk-panel">
+                      <div className="panel-heading">
+                        <div>
+                          <h2>Academic risk</h2>
+                          <p>Student distribution by risk level</p>
+                        </div>
+                        <button className="icon-button">
+                          <MoreHorizontal size={18} />
+                        </button>
+                      </div>
+                      <div className="risk-chart-wrap">
+                        <div className="risk-chart">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <PieChart>
+                              <Pie
+                                data={[
+                                  { name: "Low risk", value: riskCounts.Low, color: "#43b58e" },
+                                  { name: "Medium risk", value: riskCounts.Medium, color: "#efb649" },
+                                  { name: "High risk", value: riskCounts.High, color: "#e67570" },
+                                ]}
+                                dataKey="value"
+                                innerRadius={56}
+                                outerRadius={76}
+                                paddingAngle={3}
+                                stroke="none"
+                                startAngle={90}
+                                endAngle={-270}
+                              >
+                                {[{ color: "#43b58e" }, { color: "#efb649" }, { color: "#e67570" }].map((item, i) => (
+                                  <Cell key={i} fill={item.color} />
+                                ))}
+                              </Pie>
+                            </PieChart>
+                          </ResponsiveContainer>
+                        </div>
+                        <div className="risk-center">
+                          <strong>{overviewData?.total_students ?? totalStudentCount}</strong>
+                          <span>students</span>
+                        </div>
+                      </div>
+                      <div className="risk-legend">
+                        <div>
+                          <span>
+                            <i className="risk-dot" style={{ background: "#43b58e" }} />
+                            Low risk
+                          </span>
+                          <strong>{String(riskCounts.Low).padStart(2, "0")}</strong>
+                        </div>
+                        <div>
+                          <span>
+                            <i className="risk-dot" style={{ background: "#efb649" }} />
+                            Medium
+                          </span>
+                          <strong>{String(riskCounts.Medium).padStart(2, "0")}</strong>
+                        </div>
+                        <div>
+                          <span>
+                            <i className="risk-dot" style={{ background: "#e67570" }} />
+                            High risk
+                          </span>
+                          <strong>{String(riskCounts.High).padStart(2, "0")}</strong>
+                        </div>
+                      </div>
+                      <button className="text-link" onClick={() => changePage("Academic Risk")}>
+                        View risk analysis <ArrowRight size={14} />
+                      </button>
+                    </div>
+                  </section>
+                  <section className="dashboard-grid lower-grid">
+                    <div className="panel subject-panel">
+                      <div className="panel-heading">
+                        <div>
+                          <h2>Subject performance</h2>
+                          <p>Average internal assessment score by subject</p>
+                        </div>
+                        <button className="text-link" onClick={() => changePage("Analytics")}>
+                          View analytics <ArrowRight size={14} />
+                        </button>
+                      </div>
+                      <div className="subject-chart">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart data={liveSubjects} margin={{ top: 8, right: 12, left: -24, bottom: 0 }} barSize={26}>
+                            <CartesianGrid vertical={false} stroke="#eef0f4" strokeDasharray="3 4" />
+                            <XAxis dataKey="code" axisLine={false} tickLine={false} tick={{ fill: "#8791a2", fontSize: 10 }} dy={8} />
+                            <YAxis domain={[0, 100]} axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 10 }} />
+                            <Tooltip contentStyle={{ borderRadius: 10, border: "1px solid #eaedf2", fontSize: 12 }} />
+                            <Bar dataKey="average" radius={[5, 5, 0, 0]}>
+                              {liveSubjects.map((s) => (
+                                <Cell key={s.code} fill={s.color} />
+                              ))}
+                            </Bar>
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                      <div className="subject-rows">
+                        {liveSubjects.slice(0, 3).map((s) => (
+                          <div className="subject-row" key={s.code}>
+                            <span className="subject-color" style={{ background: s.color }} />
+                            <strong>{s.name}</strong>
+                            <span>{s.code}</span>
+                            <b>{s.average}%</b>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="panel activity-panel">
+                      <div className="panel-heading">
+                        <div>
+                          <h2>Recent activity</h2>
+                          <p>Latest updates from your department</p>
+                        </div>
+                        <button className="icon-button">
+                          <MoreHorizontal size={18} />
+                        </button>
+                      </div>
+                      <div className="activity-list">
+                        {activity.map((item) => (
+                          <div className="activity-item" key={item.title}>
+                            <div className={`activity-icon activity-${item.type}`}>
+                              {item.type === "upload" ? (
+                                <CloudUpload size={15} />
+                              ) : item.type === "alert" ? (
+                                <AlertTriangle size={15} />
+                              ) : item.type === "marks" ? (
+                                <ClipboardList size={15} />
+                              ) : (
+                                <Activity size={15} />
+                              )}
+                            </div>
+                            <div className="activity-copy">
+                              <strong>{item.title}</strong>
+                              <span>{item.detail}</span>
+                            </div>
+                            <time>{item.time}</time>
+                          </div>
+                        ))}
+                      </div>
+                      <button className="activity-footer" onClick={() => changePage("Notifications")}>
+                        View all activity <ArrowRight size={14} />
+                      </button>
+                    </div>
+                  </section>
+                  <section className="panel student-panel">
+                    <div className="panel-heading student-panel-heading">
+                      <div>
+                        <h2>Student overview</h2>
+                        <p>Monitor student progress and academic standing</p>
+                      </div>
+                      <button className="button button-outline button-small" onClick={() => changePage("Students")}>
+                        <Users size={14} /> All students <ArrowRight size={14} />
+                      </button>
+                    </div>
+                    <div className="table-controls">
+                      <div className="search-field">
+                        <Search size={15} />
+                        <input
+                          id="student-search"
+                          placeholder="Search by name or USN..."
+                          value={query}
+                          onChange={(e) => {
+                            setQuery(e.target.value)
+                            setPageIndex(0)
+                          }}
+                        />
+                      </div>
+                      <select
+                        className="filter-select"
+                        aria-label="Filter by risk"
+                        value={riskFilter}
+                        onChange={(e) => {
+                          setRiskFilter(e.target.value)
+                          setPageIndex(0)
+                        }}
+                      >
+                        <option>All risk</option>
+                        <option>High</option>
+                        <option>Medium</option>
+                        <option>Low</option>
+                      </select>
+                      <button
+                        className="button button-outline button-small"
+                        onClick={() => setSortBy(sortBy === "name" ? "attendance" : "name")}
+                      >
+                        <SlidersHorizontal size={14} /> Sort: {sortBy === "name" ? "Name" : "Attendance"}
+                      </button>
+                      <button className="icon-button filter-icon" aria-label="More filters">
+                        <Filter size={15} />
+                      </button>
+                    </div>
+                    <StudentTable list={currentStudents} onSelect={setStudentDetail} />
+                  </section>
+                </>
+              )}
+            </>
+          )}
 
-    {showConfirm && <div className="modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) setShowConfirm(false) }}><div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title"><button className="modal-close" onClick={() => setShowConfirm(false)} aria-label="Close"><X size={17} /></button><div className="modal-symbol"><CalendarCheck2 size={21} /></div><h2 id="confirm-title">Confirm attendance</h2><p>You’re about to save attendance for <strong>{subjects.find(subject => subject.code === attendanceSubject)?.name ?? attendanceSubject}</strong> on {attendanceDate}.</p><div className="confirm-stats"><div><strong>{presentCount}</strong><span>Present</span></div><div><strong>{58 - presentCount}</strong><span>Absent</span></div><div><strong>58</strong><span>Total</span></div></div><div className="confirm-note"><AlertTriangle size={15} /> The API will create these records once. Existing records for this session cannot be overwritten.</div><button className="button button-primary modal-submit" onClick={saveAttendance} disabled={savingAttendance}><Check size={15} /> {savingAttendance ? "Saving…" : "Confirm and save"}</button></div></div>}
-    {studentDetail && <StudentDrawer student={studentDetail} close={() => setStudentDetail(null)} />}
-    {toastMessage && <div className="toast-message"><div className="toast-check"><Check size={14} /></div>{toastMessage}<button onClick={() => setToastMessage("")} aria-label="Dismiss"><X size={14} /></button></div>}
-  </div>
+          {page === "Attendance" && (
+            <AttendancePage
+              students={liveStudents}
+              subjects={liveSubjects}
+              attendanceSubject={attendanceSubject}
+              setAttendanceSubject={setAttendanceSubject}
+              attendanceDate={attendanceDate}
+              setAttendanceDate={setAttendanceDate}
+              importSelectedAttendance={importSelectedAttendance}
+              attendanceMode={attendanceMode}
+              setAttendanceMode={setAttendanceMode}
+              attendance={attendance}
+              setAttendance={setAttendance}
+              presentCount={presentCount}
+              selectedFile={selectedFile}
+              handleFile={handleFile}
+              downloadTemplate={downloadTemplate}
+              imported={imported}
+              saved={saved}
+              savingAttendance={savingAttendance}
+              setShowConfirm={setShowConfirm}
+              notify={notify}
+            />
+          )}
+
+          {page === "Students" && (
+            <>
+              <PageIntro
+                title="Students"
+                subtitle="Manage student records and track academic progress."
+                action={
+                  <button
+                    className="button button-primary"
+                    onClick={() => {
+                      if (!authUser) {
+                        notify("Sign in as HOD, Class Advisor, or Subject Teacher to add students.")
+                        setShowLoginModal(true)
+                        return
+                      }
+                      setShowAddStudentModal(true)
+                    }}
+                  >
+                    <Plus size={15} /> Add student
+                  </button>
+                }
+              />
+              <section className="panel student-panel directory-panel">
+                <div className="table-controls">
+                  <div className="search-field">
+                    <Search size={15} />
+                    <input
+                      placeholder="Search by name or USN..."
+                      value={query}
+                      onChange={(e) => {
+                        setQuery(e.target.value)
+                        setPageIndex(0)
+                      }}
+                    />
+                  </div>
+                  <select
+                    className="filter-select"
+                    value={riskFilter}
+                    onChange={(e) => {
+                      setRiskFilter(e.target.value)
+                      setPageIndex(0)
+                    }}
+                  >
+                    <option>All risk</option>
+                    <option>High</option>
+                    <option>Medium</option>
+                    <option>Low</option>
+                  </select>
+                  <button
+                    className="button button-outline button-small"
+                    onClick={() => setSortBy(sortBy === "name" ? "attendance" : "name")}
+                  >
+                    <Filter size={14} /> Sort: {sortBy === "name" ? "Name" : "Attendance"}
+                  </button>
+                </div>
+                <StudentTable list={visibleStudents.slice(pageIndex * 12, pageIndex * 12 + 12)} onSelect={setStudentDetail} />
+                <Pagination pageIndex={pageIndex} totalPages={Math.ceil(visibleStudents.length / 12)} onChange={setPageIndex} />
+              </section>
+            </>
+          )}
+
+          {page === "Internal Marks" && (
+            <MarksPage
+              students={liveStudents}
+              subjects={liveSubjects}
+              apiMarks={apiMarks}
+              authenticated={Boolean(authUser)}
+              role={role}
+              onOpenEnterMarks={() => {
+                if (!authUser) {
+                  notify("Sign in as faculty or HOD to enter internal marks.")
+                  setShowLoginModal(true)
+                  return
+                }
+                if (liveStudents.length) setMarkUsn(liveStudents[0].usn)
+                if (liveSubjects.length) setMarkSubject(liveSubjects[0].code)
+                setShowAddMarkModal(true)
+              }}
+              notify={notify}
+            />
+          )}
+
+          {page === "Academic Risk" && (
+            <RiskPage
+              students={liveStudents}
+              counts={riskCounts}
+              liveRisk={Boolean(authUser && riskItems.length > 0)}
+              onSelect={setStudentDetail}
+            />
+          )}
+
+          {page === "Analytics" && (
+            <AnalyticsPage overview={overviewData} subjects={liveSubjects} atRiskCount={atRiskTotal} />
+          )}
+
+          {page === "Reports" && <ReportsPage subjects={liveSubjects} notify={notify} />}
+
+          {page === "Notifications" && (
+            <NotificationsPage
+              notifications={apiNotifications}
+              authenticated={Boolean(authUser)}
+              onMarkAllRead={async () => {
+                try {
+                  const res = await markAllNotificationsRead()
+                  await loadBackendData(authUser)
+                  notify(`Marked ${res.updated} notifications as read.`)
+                } catch (error) {
+                  notify(error instanceof Error ? error.message : "Could not update notifications.")
+                }
+              }}
+            />
+          )}
+
+          {page === "Settings" && (
+            <SettingsPage
+              role={role}
+              apiConnected={apiConnected}
+              authUser={authUser}
+              onOpenLogin={() => setShowLoginModal(true)}
+            />
+          )}
+        </main>
+
+        <footer className="app-footer">
+          <span>© 2026 EduTrack AI</span>
+          <span>
+            <span
+              className="mock-indicator"
+              style={{ background: authUser && apiConnected ? "#43b58e" : "#e5ad51" }}
+            />{" "}
+            {authUser && apiConnected
+              ? "Connected to FastAPI + PostgreSQL"
+              : apiConnected
+                ? "FastAPI connected · Sign in for live analytics & marks"
+                : "Demo preview · Start FastAPI on port 8000 for live writes"}
+          </span>
+          <button onClick={() => notify("EduTrack AI · Academic Performance System")}>
+            Help & feedback <ArrowRight size={12} />
+          </button>
+        </footer>
+      </section>
+
+      {showConfirm && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowConfirm(false)
+          }}
+        >
+          <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+            <button className="modal-close" onClick={() => setShowConfirm(false)} aria-label="Close">
+              <X size={17} />
+            </button>
+            <div className="modal-symbol">
+              <CalendarCheck2 size={21} />
+            </div>
+            <h2 id="confirm-title">Confirm attendance</h2>
+            <p>
+              You’re about to save attendance for{" "}
+              <strong>{liveSubjects.find((subject) => subject.code === attendanceSubject)?.name ?? attendanceSubject}</strong>{" "}
+              on {attendanceDate}.
+            </p>
+            <div className="confirm-stats">
+              <div>
+                <strong>{presentCount}</strong>
+                <span>Present</span>
+              </div>
+              <div>
+                <strong>{totalStudentCount - presentCount}</strong>
+                <span>Absent</span>
+              </div>
+              <div>
+                <strong>{totalStudentCount}</strong>
+                <span>Total</span>
+              </div>
+            </div>
+            <div className="confirm-note">
+              <AlertTriangle size={15} /> The API will create these records once. Existing records for this session cannot be overwritten.
+            </div>
+            <button className="button button-primary modal-submit" onClick={saveAttendance} disabled={savingAttendance}>
+              <Check size={15} /> {savingAttendance ? "Saving…" : "Confirm and save"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showLoginModal && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowLoginModal(false)
+          }}
+        >
+          <form className="modal-card" role="dialog" aria-modal="true" aria-labelledby="login-title" onSubmit={handleLogin}>
+            <button type="button" className="modal-close" onClick={() => setShowLoginModal(false)} aria-label="Close">
+              <X size={17} />
+            </button>
+            <div className="modal-symbol">
+              <LogIn size={21} />
+            </div>
+            <h2 id="login-title">Sign in to EduTrack AI</h2>
+            <p>Authenticate with JWT to access live marks, analytics, risk analysis, and student CRUD.</p>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+              {[
+                ["HOD", "hod@edutrack.demo.invalid"],
+                ["Advisor", "advisor@edutrack.demo.invalid"],
+                ["Teacher", "teacher@edutrack.demo.invalid"],
+                ["Student", "ananya.rao@student.edu"],
+              ].map(([label, email]) => (
+                <button
+                  key={email}
+                  type="button"
+                  className="button button-outline button-small"
+                  onClick={() => {
+                    setLoginEmail(email)
+                    setLoginPassword("DemoPass123!")
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <label className="form-label" style={{ marginBottom: 10 }}>
+              Email
+              <input type="email" required value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} />
+            </label>
+            <label className="form-label">
+              Password
+              <input type="password" required value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} />
+            </label>
+            <button type="submit" className="button button-primary modal-submit" disabled={loginBusy}>
+              <Check size={15} /> {loginBusy ? "Signing in…" : "Sign in"}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {showAddStudentModal && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowAddStudentModal(false)
+          }}
+        >
+          <form className="modal-card" role="dialog" aria-modal="true" onSubmit={handleAddStudent}>
+            <button type="button" className="modal-close" onClick={() => setShowAddStudentModal(false)} aria-label="Close">
+              <X size={17} />
+            </button>
+            <div className="modal-symbol">
+              <Users size={21} />
+            </div>
+            <h2>Add student</h2>
+            <p>Create a new active student record in PostgreSQL.</p>
+            <label className="form-label" style={{ marginBottom: 10 }}>
+              USN
+              <input required placeholder="4AD23CS059" value={newStudentUsn} onChange={(e) => setNewStudentUsn(e.target.value)} />
+            </label>
+            <label className="form-label" style={{ marginBottom: 10 }}>
+              Full name
+              <input required placeholder="Student Name" value={newStudentName} onChange={(e) => setNewStudentName(e.target.value)} />
+            </label>
+            <label className="form-label" style={{ marginBottom: 10 }}>
+              Email
+              <input type="email" required placeholder="name@student.edu" value={newStudentEmail} onChange={(e) => setNewStudentEmail(e.target.value)} />
+            </label>
+            <label className="form-label">
+              Semester
+              <input type="number" min={1} max={12} required value={newStudentSem} onChange={(e) => setNewStudentSem(Number(e.target.value))} />
+            </label>
+            <button type="submit" className="button button-primary modal-submit">
+              <Plus size={15} /> Save student
+            </button>
+          </form>
+        </div>
+      )}
+
+      {showAddMarkModal && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowAddMarkModal(false)
+          }}
+        >
+          <form className="modal-card" role="dialog" aria-modal="true" onSubmit={handleSaveMark}>
+            <button type="button" className="modal-close" onClick={() => setShowAddMarkModal(false)} aria-label="Close">
+              <X size={17} />
+            </button>
+            <div className="modal-symbol">
+              <ClipboardList size={21} />
+            </div>
+            <h2>Enter internal marks</h2>
+            <p>Upsert marks for a student, subject, and internal assessment.</p>
+            <label className="form-label" style={{ marginBottom: 10 }}>
+              Student
+              <select value={markUsn} onChange={(e) => setMarkUsn(e.target.value)}>
+                {liveStudents.map((s) => (
+                  <option key={s.usn} value={s.usn}>
+                    {s.usn} · {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-label" style={{ marginBottom: 10 }}>
+              Subject
+              <select value={markSubject} onChange={(e) => setMarkSubject(e.target.value)}>
+                {liveSubjects.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.code} · {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-label" style={{ marginBottom: 10 }}>
+              Assessment
+              <select value={markAssessment} onChange={(e) => setMarkAssessment(e.target.value)}>
+                <option value="IA 1">IA 1</option>
+                <option value="IA 2">IA 2</option>
+                <option value="IA 3">IA 3</option>
+              </select>
+            </label>
+            <div className="upload-field-grid">
+              <label className="form-label">
+                Marks obtained
+                <input type="number" min={0} step="0.5" required value={markObtained} onChange={(e) => setMarkObtained(e.target.value)} />
+              </label>
+              <label className="form-label">
+                Max marks
+                <input type="number" min={1} step="0.5" required value={markMax} onChange={(e) => setMarkMax(e.target.value)} />
+              </label>
+            </div>
+            <button type="submit" className="button button-primary modal-submit">
+              <Check size={15} /> Save marks
+            </button>
+          </form>
+        </div>
+      )}
+
+      {studentDetail && (
+        <StudentDrawer
+          student={studentDetail}
+          liveProfile={drawerProfile}
+          subjects={liveSubjects}
+          close={() => setStudentDetail(null)}
+        />
+      )}
+
+      {toastMessage && (
+        <div className="toast-message">
+          <div className="toast-check">
+            <Check size={14} />
+          </div>
+          {toastMessage}
+          <button onClick={() => setToastMessage("")} aria-label="Dismiss">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  )
 }
 
-function MetricCard({ icon, label, value, trend, trendKind, tone }: { icon: React.ReactNode; label: string; value: string; trend: string; trendKind: string; tone: string }) { return <div className="metric-card"><div className="metric-top"><div className={`metric-icon metric-${tone}`}>{icon}</div><button className="icon-button metric-more" aria-label={`${label} details`}><MoreHorizontal size={17} /></button></div><div className="metric-label">{label}</div><div className="metric-value">{value}</div><div className={`metric-trend trend-${trendKind}`}>{trendKind === "positive" ? <ArrowUpRight size={13} /> : trendKind === "negative" ? <ArrowDownRight size={13} /> : <span className="trend-dot" />}{trend}</div></div> }
-function PageIntro({ title, subtitle, action }: { title: string; subtitle: string; action?: React.ReactNode }) { return <div className="page-heading secondary-heading"><div><div className="eyebrow"><span className="eyebrow-dot" />ACADEMIC YEAR 2026–27</div><h1>{title}</h1><p>{subtitle}</p></div>{action}</div> }
-function StudentTable({ list, onSelect }: { list: Student[]; onSelect: (student: Student) => void }) { return <div className="table-scroll"><table className="student-table"><thead><tr><th>STUDENT</th><th>USN</th><th>ATTENDANCE</th><th>INTERNAL AVG.</th><th>CGPA</th><th>ACADEMIC RISK</th><th /></tr></thead><tbody>{list.map(s => <tr key={s.usn} onClick={() => onSelect(s)} className="clickable-row"><td><div className="student-cell"><span className={`avatar avatar-student avatar-color-${s.usn.slice(-1)}`}>{s.initials}</span><span><strong>{s.name}</strong><small>{s.email}</small></span></div></td><td className="mono-cell">{s.usn}</td><td><div className="attendance-cell"><span className="mini-progress"><i style={{ width: `${s.attendance}%`, background: s.attendance < 85 ? "#e6a643" : "#51b68f" }} /></span><span className={s.attendance < 85 ? "text-warn" : ""}>{s.attendance}%</span></div></td><td>{s.internal}%</td><td><strong className="cgpa-value">{s.cgpa.toFixed(1)}</strong></td><td><span className={`risk-pill ${riskColor[s.risk]}`}><i />{s.risk} risk</span></td><td><button className="icon-button row-more" aria-label={`View ${s.name}`}><ArrowRight size={15} /></button></td></tr>)}</tbody></table>{list.length === 0 && <div className="empty-table">No students match your search.</div>}</div> }
-function Pagination({ pageIndex, totalPages, onChange }: { pageIndex: number; totalPages: number; onChange: (i: number) => void }) { return <div className="pagination"><span>Page <strong>{pageIndex + 1}</strong> of <strong>{Math.max(totalPages, 1)}</strong></span><div><button aria-label="Previous page" disabled={pageIndex === 0} onClick={() => onChange(Math.max(0, pageIndex - 1))}><ChevronLeft size={15} /></button><button aria-label="Next page" disabled={pageIndex >= totalPages - 1} onClick={() => onChange(Math.min(totalPages - 1, pageIndex + 1))}><ChevronRight size={15} /></button></div></div> }
-function StudentOverview({ calcCredits, setCalcCredits, calcGrades, setCalcGrades }: { calcCredits: number[]; setCalcCredits: (v: number[]) => void; calcGrades: number[]; setCalcGrades: (v: number[]) => void }) { const [showCalc, setShowCalc] = useState(false); const score = calcCredits.reduce((sum, credit, i) => sum + credit * calcGrades[i], 0) / calcCredits.reduce((a, b) => a + b, 0); return <><section className="metrics-grid student-metrics"><MetricCard icon={<GraduationCap size={19} />} label="Current CGPA" value="8.24" trend="0.32 this semester" trendKind="positive" tone="purple" /><MetricCard icon={<CalendarCheck2 size={18} />} label="Overall attendance" value="91.6%" trend="Above the 85% requirement" trendKind="positive" tone="blue" /><MetricCard icon={<ClipboardList size={18} />} label="Internal average" value="76.8%" trend="Across 5 subjects" trendKind="neutral" tone="amber" /><MetricCard icon={<ShieldCheck size={18} />} label="Academic standing" value="Good" trend="On track this semester" trendKind="positive" tone="red" /></section><section className="dashboard-grid"><div className="panel performance-panel"><div className="panel-heading"><div><h2>CGPA history</h2><p>Your academic progress over time</p></div></div><div className="chart-summary"><strong>8.24</strong><span className="chart-up"><ArrowUpRight size={14} /> 0.32</span><small>from last semester</small></div><div className="performance-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={[{ month: "Sem 1", average: 7.4 }, { month: "Sem 2", average: 7.6 }, { month: "Sem 3", average: 7.8 }, { month: "Sem 4", average: 7.92 }, { month: "Sem 5", average: 8.24 }]} margin={{ top: 10, right: 5, left: -22, bottom: 0 }}><CartesianGrid vertical={false} stroke="#eef0f4" strokeDasharray="3 4" /><XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} /><YAxis domain={[6, 10]} axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} /><Area type="monotone" dataKey="average" stroke="#5279ef" strokeWidth={2.5} fill="#5279ef" fillOpacity={0.1} /></AreaChart></ResponsiveContainer></div></div><div className="panel calc-panel"><div className="panel-heading"><div><h2>CGPA calculator</h2><p>Estimate your semester GPA</p></div><div className="metric-icon metric-purple"><GraduationCap size={17} /></div></div><p className="calc-description">Adjust credits and expected grades for your upcoming subjects.</p>{[0,1,2].map(i => <div className="calc-row" key={i}><span>Subject {i + 1}</span><label>Credits <input type="number" min="1" max="6" value={calcCredits[i]} onChange={e => setCalcCredits(calcCredits.map((v, j) => j === i ? Number(e.target.value) : v))} /></label><label>Grade <input type="number" min="0" max="10" value={calcGrades[i]} onChange={e => setCalcGrades(calcGrades.map((v, j) => j === i ? Number(e.target.value) : v))} /></label></div>)}<div className="calc-result"><span>Estimated semester GPA</span><strong>{Number.isFinite(score) ? score.toFixed(2) : "0.00"}</strong></div></div></section><section className="panel student-panel"><div className="panel-heading student-panel-heading"><div><h2>My subjects</h2><p>Semester 5 · 2026–27</p></div><button className="button button-outline button-small" onClick={() => setShowCalc(!showCalc)}>View full schedule <ArrowRight size={14} /></button></div><div className="table-scroll"><table className="student-table"><thead><tr><th>SUBJECT</th><th>INSTRUCTOR</th><th>INTERNAL MARKS</th><th>ATTENDANCE</th><th>STATUS</th></tr></thead><tbody>{subjects.map((s,i) => <tr key={s.code}><td><div className="subject-name-cell"><span className="subject-color" style={{background:s.color}}/><span><strong>{s.name}</strong><small>{s.code}</small></span></div></td><td>{s.teacher}</td><td><strong>{[82,74,69,88,71][i]} / 100</strong></td><td>{[94,90,87,96,91][i]}%</td><td><span className="risk-pill risk-low"><i/>On track</span></td></tr>)}</tbody></table></div></section>{showCalc && <div className="info-note"><Sparkles size={16}/> Your estimated GPA updates as you change subject credits and expected grades.</div>}</> }
-function AttendancePage({ attendanceSubject, setAttendanceSubject, attendanceDate, setAttendanceDate, importSelectedAttendance, attendanceMode, setAttendanceMode, attendance, setAttendance, presentCount, selectedFile, setSelectedFile, handleFile, downloadTemplate, imported, setImported, saved, savingAttendance, setShowConfirm, notify }: { attendanceSubject: string; setAttendanceSubject: (v: string) => void; attendanceDate: string; setAttendanceDate: (v: string) => void; importSelectedAttendance: () => void; attendanceMode: "Manual entry" | "Excel upload"; setAttendanceMode: (v: "Manual entry" | "Excel upload") => void; attendance: Record<string,boolean>; setAttendance: (v: Record<string,boolean>) => void; presentCount: number; selectedFile: string; setSelectedFile:(v:string)=>void; handleFile: (file?:File) => void; downloadTemplate: () => void; imported:boolean; setImported:(v:boolean)=>void; saved:boolean; savingAttendance:boolean; setShowConfirm:(v:boolean)=>void; notify:(s:string)=>void }) { const [search, setSearch] = useState(""); const [statusFilter, setStatusFilter] = useState("All students"); const list = students.filter(s => `${s.name} ${s.usn}`.toLowerCase().includes(search.toLowerCase())).filter(s => statusFilter === "All students" || (statusFilter === "Present" ? attendance[s.usn] : !attendance[s.usn])); return <><PageIntro title="Attendance" subtitle="Record, import, and monitor class attendance." action={<button className="button button-outline" onClick={downloadTemplate}><Download size={15}/> Download template</button>} /><section className="attendance-kpis"><div className="attendance-kpi"><span className="metric-icon metric-blue"><Users size={17}/></span><span><small>Total students</small><strong>58</strong></span></div><div className="attendance-kpi"><span className="metric-icon metric-green"><Check size={17}/></span><span><small>Present today</small><strong>{presentCount}</strong></span></div><div className="attendance-kpi"><span className="metric-icon metric-red"><X size={17}/></span><span><small>Absent today</small><strong>{58-presentCount}</strong></span></div><div className="attendance-kpi"><span className="metric-icon metric-amber"><AlertTriangle size={17}/></span><span><small>Below 85% attendance</small><strong>04</strong></span></div></section><div className="attendance-toolbar"><div className="tab-switch" role="tablist" aria-label="Attendance entry method"><button role="tab" aria-selected={attendanceMode === "Manual entry"} className={attendanceMode === "Manual entry" ? "tab-active" : ""} onClick={() => setAttendanceMode("Manual entry")}><ClipboardList size={15}/> Manual entry</button><button role="tab" aria-selected={attendanceMode === "Excel upload"} className={attendanceMode === "Excel upload" ? "tab-active" : ""} onClick={() => setAttendanceMode("Excel upload")}><FileSpreadsheet size={15}/> Excel upload</button></div><div className="class-context"><span className="live-dot"/>CS · Semester 5 · Section A</div></div>{attendanceMode === "Manual entry" ? <section className="panel attendance-panel"><div className="attendance-selectors"><label>Subject<select value={attendanceSubject} onChange={e=>setAttendanceSubject(e.target.value)}>{subjects.map(s=><option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select></label><label>Semester<select defaultValue="5"><option value="5">Semester 5</option><option value="6">Semester 6</option></select></label><label>Date<input type="date" value={attendanceDate} onChange={e=>setAttendanceDate(e.target.value)}/></label><div className="save-status">{saved ? <><Check size={14}/> Saved just now</> : <><span className="draft-dot"/> Unsaved changes</>}</div></div><div className="attendance-summary"><div><strong>Mark attendance</strong><span>November 23, 2026 · Machine Learning</span></div><div className="bulk-actions"><button onClick={() => setAttendance(Object.fromEntries(students.map(s=>[s.usn,true])))}>Mark all present</button><button onClick={() => setAttendance(Object.fromEntries(students.map(s=>[s.usn,false])))}>Mark all absent</button></div></div><div className="table-controls attendance-controls"><div className="search-field"><Search size={15}/><input placeholder="Search students..." value={search} onChange={e=>setSearch(e.target.value)}/></div><select className="filter-select" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option>All students</option><option>Present</option><option>Absent</option></select><div className="attendance-counts"><span className="count-present"><i/> {presentCount} present</span><span className="count-absent"><i/> {58-presentCount} absent</span></div></div><div className="table-scroll"><table className="attendance-table"><thead><tr><th>STUDENT</th><th>USN</th><th>STATUS</th><th className="align-right">ACTION</th></tr></thead><tbody>{list.slice(0,12).map(s=><tr key={s.usn}><td><div className="student-cell"><span className={`avatar avatar-student avatar-color-${s.usn.slice(-1)}`}>{s.initials}</span><span><strong>{s.name}</strong><small>{s.email}</small></span></div></td><td className="mono-cell">{s.usn}</td><td><span className={`attendance-state ${attendance[s.usn] ? "state-present" : "state-absent"}`}><i/>{attendance[s.usn] ? "Present" : "Absent"}</span></td><td className="align-right"><div className="attendance-toggle"><button aria-label={`Mark ${s.name} present`} className={attendance[s.usn] ? "selected-present" : ""} onClick={()=>setAttendance({...attendance,[s.usn]:true})}><Check size={14}/></button><button aria-label={`Mark ${s.name} absent`} className={!attendance[s.usn] ? "selected-absent" : ""} onClick={()=>setAttendance({...attendance,[s.usn]:false})}><X size={14}/></button></div></td></tr>)}</tbody></table></div><div className="attendance-footer"><span>Showing <strong>{Math.min(list.length,12)}</strong> of 58 students</span><div className="attendance-footer-actions"><span className="backend-note"><Bell size={13}/> Student & parent alerts require backend integration</span><button className="button button-primary" onClick={()=>setShowConfirm(true)} disabled={savingAttendance}><Check size={15}/> Save attendance</button></div></div></section> : <div className="upload-layout"><section className="panel upload-panel"><div className="panel-heading"><div><h2>Import attendance</h2><p>Upload an Excel file to record attendance in bulk.</p></div><span className="step-badge">STEP 1 OF 2</span></div><button className="template-link" onClick={downloadTemplate}><FileSpreadsheet size={16}/> Download Excel template <Download size={14}/></button><label className="dropzone" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();handleFile(e.dataTransfer.files[0])}}><input type="file" accept=".xlsx" onChange={e=>handleFile(e.target.files?.[0])}/><span className="upload-icon"><CloudUpload size={22}/></span>{selectedFile ? <><strong>{selectedFile}</strong><span>File selected · Click to replace</span></> : <><strong>Drop your Excel file here</strong><span>or <b>browse files</b> from your device</span></>}<small>Supports .xlsx and .xls · Max file size 10 MB</small></label><div className="upload-field-grid"><label>Subject<select value={attendanceSubject} onChange={e=>setAttendanceSubject(e.target.value)}>{subjects.map(s=><option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select></label><label>Attendance date<input type="date" value={attendanceDate} onChange={e=>setAttendanceDate(e.target.value)}/></label></div><p className="mock-footnote">Choose a workbook and click Validate and import. The API checks USNs and refuses duplicate sessions.</p><div className="upload-actions"><span><ShieldCheck size={14}/> Existing records are never silently overwritten.</span><button className="button button-primary" disabled={!selectedFile} onClick={importSelectedAttendance}>Validate and import <ArrowRight size={14}/></button></div></section><section className="panel upload-guidance"><div className="guidance-heading"><div className="metric-icon metric-blue"><FileSpreadsheet size={17}/></div><div><h3>File requirements</h3><p>Keep your data consistent</p></div></div><ul className="requirement-list"><li><Check size={14}/><span>One row per student attendance record</span></li><li><Check size={14}/><span>USN is used to match student records</span></li><li><Check size={14}/><span>Dates should use YYYY-MM-DD format</span></li><li><Check size={14}/><span>Status must be Present or Absent</span></li></ul><div className="columns-card"><strong>Required columns</strong><div><span>USN</span><span>Student Name</span><span>Date</span><span>Subject Code</span><span>Attendance Status</span></div></div><div className="guidance-alert"><AlertTriangle size={15}/><p><strong>Duplicate records found?</strong> Conflicts are flagged in preview. Review them before confirming import.</p></div><div className="mock-footnote"><Sparkles size={13}/> Excel imports are validated and written by the FastAPI backend.</div></section>{imported && <section className="panel preview-panel"><div className="panel-heading"><div><h2>Import preview</h2><p>Review each row before confirming. Conflicts will not overwrite existing records.</p></div><span className="step-badge step-ready">STEP 2 OF 2</span></div><div className="conflict-banner"><AlertTriangle size={16}/><div><strong>2 duplicate records need attention</strong><span>These students already have attendance recorded for this subject and date.</span></div><button onClick={()=>notify("Duplicate conflicts preserved; no existing records were overwritten.")}>Review conflicts</button></div><div className="table-scroll"><table className="student-table"><thead><tr><th>USN</th><th>STUDENT NAME</th><th>DATE</th><th>SUBJECT</th><th>STATUS</th><th>VALIDATION</th></tr></thead><tbody>{students.slice(0,6).map((s,i)=><tr key={s.usn}><td className="mono-cell">{s.usn}</td><td>{s.name}</td><td>2026-11-23</td><td>CS501</td><td>{i%3===0?"Absent":"Present"}</td><td>{i===2||i===5?<span className="risk-pill risk-medium"><i/>Conflict</span>:<span className="risk-pill risk-low"><i/>Valid</span>}</td></tr>)}</tbody></table></div><div className="attendance-footer"><span>56 valid records · 2 conflicts excluded</span><button className="button button-primary" onClick={importSelectedAttendance}><Check size={14}/> Import 56 valid records</button></div></section>}</div>}<section className="panel history-panel"><div className="panel-heading"><div><h2>Recent upload history</h2><p>Attendance files uploaded by your department</p></div><button className="text-link">View all <ArrowRight size={14}/></button></div><div className="table-scroll"><table className="student-table"><thead><tr><th>FILE NAME</th><th>SUBJECT</th><th>UPLOAD DATE</th><th>RECORDS</th><th>UPLOADED BY</th><th>STATUS</th></tr></thead><tbody><tr><td><div className="file-cell"><FileSpreadsheet size={16}/><strong>ml-attendance-nov21.xlsx</strong></div></td><td>Machine Learning</td><td>Nov 21, 2026</td><td>58 imported</td><td>Dr. Priya Nair</td><td><span className="risk-pill risk-low"><i/>Completed</span></td></tr><tr><td><div className="file-cell"><FileSpreadsheet size={16}/><strong>cloud-attendance-nov20.xlsx</strong></div></td><td>Cloud Computing</td><td>Nov 20, 2026</td><td>56 imported · 2 skipped</td><td>Prof. Kiran Rao</td><td><span className="risk-pill risk-medium"><i/>Partial</span></td></tr><tr><td><div className="file-cell"><FileSpreadsheet size={16}/><strong>cn-attendance-nov18.xlsx</strong></div></td><td>Computer Networks</td><td>Nov 18, 2026</td><td>58 imported</td><td>Dr. A. Menon</td><td><span className="risk-pill risk-low"><i/>Completed</span></td></tr></tbody></table></div></section></> }
-function MarksPage({notify}:{notify:(m:string)=>void}){const [subject,setSubject]=useState(subjects[0].code);return <><PageIntro title="Internal marks" subtitle="Manage assessments and track subject-wise performance." action={<button className="button button-primary" onClick={()=>notify("Mark entry is ready for backend integration.")}><Plus size={15}/> Enter marks</button>}/><section className="attendance-kpis"><div className="attendance-kpi"><span className="metric-icon metric-purple"><ClipboardList size={17}/></span><span><small>Assessments completed</small><strong>12 / 15</strong></span></div><div className="attendance-kpi"><span className="metric-icon metric-blue"><BarChart3 size={17}/></span><span><small>Class average</small><strong>72.4%</strong></span></div><div className="attendance-kpi"><span className="metric-icon metric-green"><Check size={17}/></span><span><small>Marks published</small><strong>10</strong></span></div></section><section className="panel student-panel"><div className="panel-heading"><div><h2>Assessment records</h2><p>Semester 5 · Internal Assessment 1, 2, and 3</p></div><div className="subject-select-wrap"><label htmlFor="marks-subject">Subject</label><select id="marks-subject" value={subject} onChange={e=>setSubject(e.target.value)}>{subjects.map(s=><option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}</select></div></div><div className="table-scroll"><table className="student-table"><thead><tr><th>STUDENT</th><th>USN</th><th>IA 1 / 30</th><th>IA 2 / 30</th><th>IA 3 / 30</th><th>AVERAGE</th><th>STATUS</th></tr></thead><tbody>{students.slice(0,10).map((s,i)=>{const a=[24,19,26,16,22,14,27,21,23,18][i],b=[25,21,24,19,20,13,26,23,18,22][i],c=[22,24,23,17,26,15,22,25,21,19][i];return <tr key={s.usn}><td><div className="student-cell"><span className={`avatar avatar-student avatar-color-${s.usn.slice(-1)}`}>{s.initials}</span><strong>{s.name}</strong></div></td><td className="mono-cell">{s.usn}</td><td>{a}</td><td>{b}</td><td>{c}</td><td><strong>{Math.round((a+b+c)/90*100)}%</strong></td><td><span className={`risk-pill ${s.risk === "High" ? "risk-high" : "risk-low"}`}><i/>{s.risk === "High" ? "Needs review" : "Complete"}</span></td></tr>})}</tbody></table></div><Pagination pageIndex={0} totalPages={6} onChange={()=>notify("More students in this assessment.")}/></section><section className="dashboard-grid"><div className="panel performance-panel"><div className="panel-heading"><div><h2>Subject-wise average</h2><p>Internal assessment scores · out of 100</p></div></div><div className="subject-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={subjects} margin={{top:10,right:15,left:-22,bottom:0}}><CartesianGrid vertical={false} stroke="#eef0f4"/><XAxis dataKey="code" axisLine={false} tickLine={false} tick={{fill:"#8791a2",fontSize:10}}/><YAxis axisLine={false} tickLine={false} tick={{fill:"#98a1b2",fontSize:10}}/><Tooltip/><Bar dataKey="average" fill="#5279ef" radius={[5,5,0,0]}/></BarChart></ResponsiveContainer></div></div><div className="panel upload-guidance"><div className="guidance-heading"><div className="metric-icon metric-blue"><FileSpreadsheet size={17}/></div><div><h3>Upload marks from Excel</h3><p>Bulk upload marks for this assessment</p></div></div><button className="dropzone marks-drop" onClick={()=>notify("Select an Excel file to upload marks.")}><CloudUpload size={22}/><strong>Upload assessment file</strong><span>Preview and validate before saving</span></button><button className="template-link" onClick={()=>notify("Marks template downloaded.")}><Download size={14}/> Download marks template</button></div></section></>}
-function RiskPage({onSelect}:{onSelect:(s:Student)=>void}){const counts={High:students.filter(s=>s.risk==="High").length,Medium:students.filter(s=>s.risk==="Medium").length,Low:students.filter(s=>s.risk==="Low").length};return <><PageIntro title="Academic risk" subtitle="Early-warning signals to support timely student intervention." action={<button className="button button-outline"><Download size={15}/> Export analysis</button>}/><div className="risk-disclaimer"><ShieldCheck size={17}/><span><strong>Early-warning indicator</strong> Risk classification is intended to support faculty intervention. It is not a final judgment of student performance. This demo uses simulated data; ML predictions require backend integration.</span></div><section className="metrics-grid risk-metrics"><MetricCard icon={<ShieldCheck size={18}/>} label="Low risk" value={String(counts.Low).padStart(2,"0")} trend="Performing on track" trendKind="positive" tone="green"/><MetricCard icon={<AlertTriangle size={18}/>} label="Medium risk" value={String(counts.Medium).padStart(2,"0")} trend="Monitor progress" trendKind="neutral" tone="amber"/><MetricCard icon={<AlertTriangle size={18}/>} label="High risk" value={String(counts.High).padStart(2,"0")} trend="Intervention recommended" trendKind="negative" tone="red"/><MetricCard icon={<Users size={18}/>} label="Students reviewed" value="58" trend="Updated Nov 23, 2026" trendKind="neutral" tone="blue"/></section><section className="dashboard-grid"><div className="panel performance-panel"><div className="panel-heading"><div><h2>Risk trend</h2><p>Student count by classification over time</p></div><button className="select-like">Last 6 months <ChevronDown size={13}/></button></div><div className="risk-trend-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={[{month:"Jun",low:39,medium:14,high:5},{month:"Jul",low:41,medium:12,high:5},{month:"Aug",low:43,medium:12,high:3},{month:"Sep",low:44,medium:11,high:3},{month:"Oct",low:45,medium:10,high:3},{month:"Nov",low:46,medium:9,high:3}]} margin={{top:12,right:10,left:-22,bottom:0}}><CartesianGrid vertical={false} stroke="#eef0f4" strokeDasharray="3 4"/><XAxis dataKey="month" axisLine={false} tickLine={false} tick={{fill:"#98a1b2",fontSize:11}}/><YAxis axisLine={false} tickLine={false} tick={{fill:"#98a1b2",fontSize:11}}/><Tooltip/><Area type="monotone" dataKey="low" stackId="1" stroke="#43b58e" fill="#43b58e" fillOpacity={.17}/><Area type="monotone" dataKey="medium" stackId="2" stroke="#efb649" fill="#efb649" fillOpacity={.18}/><Area type="monotone" dataKey="high" stackId="3" stroke="#e67570" fill="#e67570" fillOpacity={.2}/></AreaChart></ResponsiveContainer></div><div className="chart-legend"><span><i className="legend-green"/> Low risk</span><span><i className="legend-amber"/> Medium risk</span><span><i className="legend-red"/> High risk</span></div></div><div className="panel intervention-panel"><div className="panel-heading"><div><h2>Suggested interventions</h2><p>Prioritized by risk indicators</p></div></div>{students.filter(s=>s.risk==="High").slice(0,3).map((s,i)=><div className="intervention-item" key={s.usn}><span className="intervention-number">0{i+1}</span><div><strong>{s.name}</strong><span>{s.attendance}% attendance · {s.internal}% internal avg.</span><small>{s.attendance<80?"Schedule an attendance check-in":"Review recent assessment performance"}</small></div><button className="icon-button" onClick={()=>onSelect(s)} aria-label={`View ${s.name}`}><ArrowRight size={15}/></button></div>)}</div></section><section className="panel student-panel"><div className="panel-heading student-panel-heading"><div><h2>Students requiring attention</h2><p>Understandable contributing factors for flagged students</p></div><button className="button button-outline button-small"><Filter size={14}/> Filter by risk</button></div><div className="table-scroll"><table className="student-table"><thead><tr><th>STUDENT</th><th>USN</th><th>ATTENDANCE</th><th>INTERNAL AVG.</th><th>RISK</th><th>CONTRIBUTING FACTORS</th><th/></tr></thead><tbody>{students.filter(s=>s.risk!=="Low").slice(0,10).map(s=><tr key={s.usn} className="clickable-row" onClick={()=>onSelect(s)}><td><div className="student-cell"><span className={`avatar avatar-student avatar-color-${s.usn.slice(-1)}`}>{s.initials}</span><strong>{s.name}</strong></div></td><td className="mono-cell">{s.usn}</td><td><span className={s.attendance<85?"text-warn":""}>{s.attendance}%</span></td><td>{s.internal}%</td><td><span className={`risk-pill ${riskColor[s.risk]}`}><i/>{s.risk}</span></td><td><span className="factor-copy">{s.attendance<80?`Attendance is ${s.attendance}%`:"Internal assessment average below target"}{s.internal<45?` and internal average is ${s.internal}%`:""}</span></td><td><ArrowRight size={14}/></td></tr>)}</tbody></table></div></section></>}
-function AnalyticsPage(){return <><PageIntro title="Analytics" subtitle="Explore trends across attendance, assessments, and student progress." action={<button className="button button-outline"><CalendarCheck2 size={14}/> Semester 5 <ChevronDown size={13}/></button>}/><section className="metrics-grid"><MetricCard icon={<BarChart3 size={18}/>} label="Average internal score" value="72.4%" trend="6.2% from last semester" trendKind="positive" tone="blue"/><MetricCard icon={<CalendarCheck2 size={18}/>} label="Average attendance" value="89.2%" trend="2.1% from last month" trendKind="positive" tone="green"/><MetricCard icon={<GraduationCap size={19}/>} label="Average CGPA" value="7.82" trend="0.24 semester on semester" trendKind="positive" tone="purple"/><MetricCard icon={<Users size={18}/>} label="At-risk students" value="12" trend="20.7% of the class" trendKind="negative" tone="red"/></section><section className="dashboard-grid"><div className="panel performance-panel"><div className="panel-heading"><div><h2>Performance & attendance</h2><p>Monthly class averages · current semester</p></div></div><div className="performance-chart tall-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={performanceTrend} margin={{top:10,right:5,left:-22,bottom:0}}><CartesianGrid vertical={false} stroke="#eef0f4"/><XAxis dataKey="month" axisLine={false} tickLine={false} tick={{fill:"#98a1b2",fontSize:11}}/><YAxis axisLine={false} tickLine={false} tick={{fill:"#98a1b2",fontSize:11}}/><Tooltip/><Area type="monotone" dataKey="average" stroke="#5279ef" fill="#5279ef" fillOpacity={.1}/><Area type="monotone" dataKey="attendance" stroke="#38ab87" fill="#38ab87" fillOpacity={.06}/></AreaChart></ResponsiveContainer></div><div className="chart-legend"><span><i className="legend-blue"/> Internal average</span><span><i className="legend-green"/> Attendance</span></div></div><div className="panel performance-panel"><div className="panel-heading"><div><h2>Subject comparison</h2><p>Average internal marks by subject</p></div></div><div className="subject-chart taller-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={subjects} layout="vertical" margin={{top:4,right:12,left:0,bottom:0}} barSize={18}><CartesianGrid horizontal={false} stroke="#eef0f4"/><XAxis type="number" domain={[0,100]} axisLine={false} tickLine={false} tick={{fill:"#98a1b2",fontSize:10}}/><YAxis dataKey="code" type="category" axisLine={false} tickLine={false} tick={{fill:"#798395",fontSize:10}} width={52}/><Tooltip/><Bar dataKey="average" fill="#5279ef" radius={[0,5,5,0]}/></BarChart></ResponsiveContainer></div></div></section><section className="panel student-panel"><div className="panel-heading"><div><h2>Subject-level metrics</h2><p>Performance and attendance by course</p></div></div><div className="table-scroll"><table className="student-table"><thead><tr><th>SUBJECT</th><th>INSTRUCTOR</th><th>CLASS AVERAGE</th><th>ATTENDANCE</th><th>STUDENTS AT RISK</th><th>TREND</th></tr></thead><tbody>{subjects.map(s=><tr key={s.code}><td><div className="subject-name-cell"><span className="subject-color" style={{background:s.color}}/><span><strong>{s.name}</strong><small>{s.code}</small></span></div></td><td>{s.teacher}</td><td><strong>{s.average}%</strong></td><td>{s.attendance}%</td><td>{s.attendance<85?"6":"2"}</td><td><span className="chart-up"><ArrowUpRight size={13}/> Improving</span></td></tr>)}</tbody></table></div></section></>}
-function ReportsPage({notify}:{notify:(m:string)=>void}){const [report,setReport]=useState("Overall class performance");return <><PageIntro title="Reports" subtitle="Generate and export academic reports for your department."/><section className="report-layout"><div className="panel report-builder"><div className="panel-heading"><div><h2>Build a report</h2><p>Choose a report type and refine its scope.</p></div><span className="metric-icon metric-blue"><FileBarChart2 size={17}/></span></div><label className="form-label">Report type<select value={report} onChange={e=>setReport(e.target.value)}><option>Overall class performance</option><option>Subject-wise performance</option><option>Attendance summary</option><option>Internal assessment marks</option><option>Academic risk analysis</option><option>Individual student performance</option></select></label><div className="report-filters"><label className="form-label">Semester<select><option>Semester 5 · 2026–27</option><option>Semester 4 · 2025–26</option></select></label><label className="form-label">Subject<select><option>All subjects</option>{subjects.map(s=><option key={s.code}>{s.code} · {s.name}</option>)}</select></label><label className="form-label">From date<input type="date" defaultValue="2026-10-01"/></label><label className="form-label">To date<input type="date" defaultValue="2026-11-23"/></label><label className="form-label">Risk category<select><option>All risk categories</option><option>High risk</option><option>Medium risk</option><option>Low risk</option></select></label></div><div className="report-actions"><button className="button button-outline" onClick={()=>notify("Excel export will be available with backend integration.")}><FileSpreadsheet size={15}/> Export Excel</button><button className="button button-primary" onClick={()=>notify("PDF report generated in demo mode.")}><Download size={15}/> Generate PDF</button></div><div className="mock-footnote"><Sparkles size={13}/> Report generation is simulated. Connect the FastAPI backend for downloadable reports.</div></div><div className="panel recent-reports"><div className="panel-heading"><div><h2>Recent reports</h2><p>Reports generated by your department</p></div></div>{["Semester 5 attendance summary","CS501 internal assessment overview","At-risk students · November 2026"].map((r,i)=><div className="recent-report" key={r}><span className="file-icon"><FileBarChart2 size={16}/></span><div><strong>{r}</strong><small>{["Nov 22, 2026 · PDF","Nov 18, 2026 · Excel","Nov 15, 2026 · PDF"][i]}</small></div><button className="icon-button" onClick={()=>notify("Download will be available when backend integration is ready.")} aria-label="Download report"><Download size={15}/></button></div>)}</div></section></>}
-function NotificationsPage(){return <><PageIntro title="Notifications" subtitle="Stay up to date with academic activity and student alerts." action={<button className="button button-outline">Mark all as read</button>}/><section className="panel notifications-panel"><div className="notification-date">TODAY · NOVEMBER 23</div>{[{title:"Attendance below 85%",body:"Aarav Sharma is at 78% attendance in Data Mining (CS505).",time:"12 min ago",type:"alert"},{title:"Attendance successfully saved",body:"Machine Learning attendance was saved by Dr. Priya Nair.",time:"1 hr ago",type:"success"},{title:"High academic risk detected",body:"3 students need faculty follow-up based on attendance and assessment trends.",time:"3 hrs ago",type:"risk"}].map(n=><div className="notification-row" key={n.title}><span className={`notification-symbol notification-${n.type}`}>{n.type==="alert"?<AlertTriangle size={16}/>:n.type==="success"?<Check size={16}/>:<ShieldCheck size={16}/>}</span><div><strong>{n.title}</strong><p>{n.body}</p><small>{n.time}</small></div><span className="unread-dot"/></div>)}<div className="notification-date">YESTERDAY · NOVEMBER 22</div>{[{title:"Internal marks uploaded",body:"Assessment 2 results are available for Cloud Computing.",time:"Yesterday, 4:32 PM",type:"success"},{title:"Excel import completed",body:"58 attendance records imported. 2 conflicts skipped to prevent overwrites.",time:"Yesterday, 2:18 PM",type:"success"}].map(n=><div className="notification-row" key={n.title}><span className={`notification-symbol notification-${n.type}`}><Check size={16}/></span><div><strong>{n.title}</strong><p>{n.body}</p><small>{n.time}</small></div></div>)}</section><div className="risk-disclaimer"><Bell size={16}/><span>Notifications shown are mock data. Emails and parent alerts require backend integration.</span></div></>}
-function SettingsPage({role}:{role:Role}){const [advisorAccess,setAdvisorAccess]=useState(true);return <><PageIntro title="Settings" subtitle="Manage your workspace preferences and access controls."/><section className="settings-layout"><div className="panel settings-panel"><div className="panel-heading"><div><h2>Workspace</h2><p>Department configuration</p></div></div><div className="setting-row"><div><strong>Department</strong><span>Computer Science & Engineering</span></div><button className="button button-outline button-small">Edit</button></div><div className="setting-row"><div><strong>Academic year</strong><span>2026–27 · Semester 5</span></div><button className="button button-outline button-small">Change</button></div><div className="setting-row"><div><strong>Class section</strong><span>Section A · 58 students</span></div><button className="button button-outline button-small">Edit</button></div></div>{role==="HOD"?<div className="panel settings-panel"><div className="panel-heading"><div><h2>Access management</h2><p>Grant class advisor access to department data.</p></div><ShieldCheck size={20} className="settings-shield"/></div><div className="setting-row"><div><strong>Class Advisor access</strong><span>Kiran Rao · Full academic access</span></div><button role="switch" aria-checked={advisorAccess} className={`switch-button ${advisorAccess?"switch-on":""}`} onClick={()=>setAdvisorAccess(!advisorAccess)}><i/></button></div><div className="access-note"><ShieldCheck size={14}/>{advisorAccess?"The Class Advisor can view students, attendance, risks, and reports.":"Class Advisor access is currently disabled."}</div></div>:<div className="panel settings-panel"><div className="panel-heading"><div><h2>Your access</h2><p>Permissions for your assigned role</p></div></div><div className="access-note"><ShieldCheck size={15}/>{role==="Class Advisor"?advisorAccess?"HOD has granted full academic access.":"Access has not been granted by the HOD yet.":role==="Subject Teacher"?"You can view and manage your assigned subjects only.":"You can view your own academic records."}</div></div>}<div className="panel settings-panel"><div className="panel-heading"><div><h2>Integrations</h2><p>Connect services to enable real workflows</p></div></div><div className="integration-placeholder"><span className="metric-icon metric-purple"><Command size={17}/></span><div><strong>FastAPI backend</strong><span>Not connected · Demo data active</span></div><button className="button button-outline button-small">Configure</button></div><div className="integration-placeholder"><span className="metric-icon metric-blue"><Bell size={17}/></span><div><strong>Email notifications</strong><span>Requires backend integration</span></div><button className="button button-outline button-small">Configure</button></div></div></section></>}
-function StudentDrawer({student,close}:{student:Student;close:()=>void}){return <div className="drawer-backdrop" onMouseDown={e=>{if(e.currentTarget===e.target)close()}}><aside className="student-drawer" role="dialog" aria-modal="true" aria-label={`${student.name} student profile`}><div className="drawer-top"><span>STUDENT PROFILE</span><button className="icon-button" onClick={close} aria-label="Close profile"><X size={18}/></button></div><div className="drawer-identity"><span className={`avatar drawer-avatar avatar-color-${student.usn.slice(-1)}`}>{student.initials}</span><div><h2>{student.name}</h2><span>{student.usn} · Semester {student.semester}</span></div></div><div className="drawer-status"><span className={`risk-pill ${riskColor[student.risk]}`}><i/>{student.risk} academic risk</span><span>Updated today</span></div><div className="drawer-kpis"><div><span>CGPA</span><strong>{student.cgpa.toFixed(1)}</strong></div><div><span>Attendance</span><strong>{student.attendance}%</strong></div><div><span>Internal avg.</span><strong>{student.internal}%</strong></div></div><div className="drawer-section"><h3>Academic overview</h3>{subjects.slice(0,4).map((s,i)=><div className="drawer-subject" key={s.code}><div><strong>{s.name}</strong><span>{s.code}</span></div><div className="drawer-progress"><i style={{width:`${Math.max(25,student.attendance - i*3)}%`}}/></div><span>{Math.max(25,student.attendance-i*3)}%</span></div>)}</div><div className="drawer-section"><h3>Risk factors</h3><div className="drawer-factor"><AlertTriangle size={15}/><span>{student.attendance<85?`Attendance is ${student.attendance}%, below the 85% threshold.`:"Attendance is within the expected range."}</span></div><div className="drawer-factor"><Activity size={15}/><span>{student.internal<60?`Internal assessment average is ${student.internal}%, below target.`:"Internal assessment performance is on track."}</span></div></div><div className="drawer-actions"><button className="button button-outline" onClick={close}>Close profile</button><button className="button button-primary">View full record <ArrowRight size={14}/></button></div></aside></div>}
+function MetricCard({
+  icon,
+  label,
+  value,
+  trend,
+  trendKind,
+  tone,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  trend: string
+  trendKind: string
+  tone: string
+}) {
+  return (
+    <div className="metric-card">
+      <div className="metric-top">
+        <div className={`metric-icon metric-${tone}`}>{icon}</div>
+        <button className="icon-button metric-more" aria-label={`${label} details`}>
+          <MoreHorizontal size={17} />
+        </button>
+      </div>
+      <div className="metric-label">{label}</div>
+      <div className="metric-value">{value}</div>
+      <div className={`metric-trend trend-${trendKind}`}>
+        {trendKind === "positive" ? (
+          <ArrowUpRight size={13} />
+        ) : trendKind === "negative" ? (
+          <ArrowDownRight size={13} />
+        ) : (
+          <span className="trend-dot" />
+        )}
+        {trend}
+      </div>
+    </div>
+  )
+}
+
+function PageIntro({ title, subtitle, action }: { title: string; subtitle: string; action?: React.ReactNode }) {
+  return (
+    <div className="page-heading secondary-heading">
+      <div>
+        <div className="eyebrow">
+          <span className="eyebrow-dot" />
+          ACADEMIC YEAR 2026–27
+        </div>
+        <h1>{title}</h1>
+        <p>{subtitle}</p>
+      </div>
+      {action}
+    </div>
+  )
+}
+
+function StudentTable({ list, onSelect }: { list: LiveStudentRow[]; onSelect: (student: LiveStudentRow) => void }) {
+  return (
+    <div className="table-scroll">
+      <table className="student-table">
+        <thead>
+          <tr>
+            <th>STUDENT</th>
+            <th>USN</th>
+            <th>ATTENDANCE</th>
+            <th>INTERNAL AVG.</th>
+            <th>CGPA</th>
+            <th>ACADEMIC RISK</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((s) => (
+            <tr key={s.usn} onClick={() => onSelect(s)} className="clickable-row">
+              <td>
+                <div className="student-cell">
+                  <span className={`avatar avatar-student avatar-color-${s.usn.slice(-1)}`}>{s.initials}</span>
+                  <span>
+                    <strong>{s.name}</strong>
+                    <small>{s.email}</small>
+                  </span>
+                </div>
+              </td>
+              <td className="mono-cell">{s.usn}</td>
+              <td>
+                <div className="attendance-cell">
+                  <span className="mini-progress">
+                    <i style={{ width: `${s.attendance}%`, background: s.attendance < 85 ? "#e6a643" : "#51b68f" }} />
+                  </span>
+                  <span className={s.attendance < 85 ? "text-warn" : ""}>{s.attendance}%</span>
+                </div>
+              </td>
+              <td>{s.internal}%</td>
+              <td>
+                <strong className="cgpa-value">{s.cgpa.toFixed(1)}</strong>
+              </td>
+              <td>
+                <span className={`risk-pill ${riskColor[s.risk]}`}>
+                  <i />
+                  {s.risk} risk
+                </span>
+              </td>
+              <td>
+                <button className="icon-button row-more" aria-label={`View ${s.name}`}>
+                  <ArrowRight size={15} />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {list.length === 0 && <div className="empty-table">No students match your search.</div>}
+    </div>
+  )
+}
+
+function Pagination({
+  pageIndex,
+  totalPages,
+  onChange,
+}: {
+  pageIndex: number
+  totalPages: number
+  onChange: (i: number) => void
+}) {
+  return (
+    <div className="pagination">
+      <span>
+        Page <strong>{pageIndex + 1}</strong> of <strong>{Math.max(totalPages, 1)}</strong>
+      </span>
+      <div>
+        <button
+          aria-label="Previous page"
+          disabled={pageIndex === 0}
+          onClick={() => onChange(Math.max(0, pageIndex - 1))}
+        >
+          <ChevronLeft size={15} />
+        </button>
+        <button
+          aria-label="Next page"
+          disabled={pageIndex >= totalPages - 1}
+          onClick={() => onChange(Math.min(totalPages - 1, pageIndex + 1))}
+        >
+          <ChevronRight size={15} />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function StudentOverview({
+  profile,
+  calcCredits,
+  setCalcCredits,
+  calcGrades,
+  setCalcGrades,
+  subjects,
+}: {
+  profile: StudentProfileResponse | null
+  calcCredits: number[]
+  setCalcCredits: (v: number[]) => void
+  calcGrades: number[]
+  setCalcGrades: (v: number[]) => void
+  subjects: Array<{ code: string; name: string; teacher: string; average: number; attendance: number; color: string }>
+}) {
+  const [showCalc, setShowCalc] = useState(false)
+  const score =
+    calcCredits.reduce((sum, credit, i) => sum + credit * calcGrades[i], 0) /
+    calcCredits.reduce((a, b) => a + b, 0)
+
+  const liveCgpa = profile?.cgpa_estimate.cgpa ?? 8.24
+  const liveAtt = profile?.risk.attendance_pct ?? 91.6
+  const liveMarks = profile?.risk.avg_marks_pct ?? 76.8
+  const liveRisk = profile?.risk.risk_level ?? "Low Risk"
+
+  return (
+    <>
+      <section className="metrics-grid student-metrics">
+        <MetricCard
+          icon={<GraduationCap size={19} />}
+          label="Estimated CGPA"
+          value={liveCgpa.toFixed(2)}
+          trend={profile ? "Computed from internal marks" : "0.32 this semester"}
+          trendKind="positive"
+          tone="purple"
+        />
+        <MetricCard
+          icon={<CalendarCheck2 size={18} />}
+          label="Overall attendance"
+          value={`${liveAtt}%`}
+          trend={liveAtt >= 85 ? "Above the 85% requirement" : "Below the 85% requirement"}
+          trendKind={liveAtt >= 85 ? "positive" : "negative"}
+          tone="blue"
+        />
+        <MetricCard
+          icon={<ClipboardList size={18} />}
+          label="Internal average"
+          value={`${liveMarks}%`}
+          trend={`Across ${subjects.length} subjects`}
+          trendKind="neutral"
+          tone="amber"
+        />
+        <MetricCard
+          icon={<ShieldCheck size={18} />}
+          label="Academic standing"
+          value={liveRisk.replace(" Risk", "")}
+          trend={liveRisk === "Low Risk" ? "On track this semester" : "Needs attention"}
+          trendKind={liveRisk === "Low Risk" ? "positive" : "negative"}
+          tone="red"
+        />
+      </section>
+      <section className="dashboard-grid">
+        <div className="panel performance-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>CGPA history</h2>
+              <p>Your academic progress over time</p>
+            </div>
+          </div>
+          <div className="chart-summary">
+            <strong>{liveCgpa.toFixed(2)}</strong>
+            <span className="chart-up">
+              <ArrowUpRight size={14} /> 0.32
+            </span>
+            <small>from last semester</small>
+          </div>
+          <div className="performance-chart">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart
+                data={[
+                  { month: "Sem 1", average: 7.4 },
+                  { month: "Sem 2", average: 7.6 },
+                  { month: "Sem 3", average: 7.8 },
+                  { month: "Sem 4", average: 7.92 },
+                  { month: "Sem 5", average: liveCgpa },
+                ]}
+                margin={{ top: 10, right: 5, left: -22, bottom: 0 }}
+              >
+                <CartesianGrid vertical={false} stroke="#eef0f4" strokeDasharray="3 4" />
+                <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} />
+                <YAxis domain={[0, 10]} axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} />
+                <Area type="monotone" dataKey="average" stroke="#5279ef" strokeWidth={2.5} fill="#5279ef" fillOpacity={0.1} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+        <div className="panel calc-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>CGPA calculator</h2>
+              <p>Estimate your semester GPA</p>
+            </div>
+            <div className="metric-icon metric-purple">
+              <GraduationCap size={17} />
+            </div>
+          </div>
+          <p className="calc-description">Adjust credits and expected grades for your upcoming subjects.</p>
+          {[0, 1, 2].map((i) => (
+            <div className="calc-row" key={i}>
+              <span>Subject {i + 1}</span>
+              <label>
+                Credits{" "}
+                <input
+                  type="number"
+                  min="1"
+                  max="6"
+                  value={calcCredits[i]}
+                  onChange={(e) => setCalcCredits(calcCredits.map((v, j) => (j === i ? Number(e.target.value) : v)))}
+                />
+              </label>
+              <label>
+                Grade{" "}
+                <input
+                  type="number"
+                  min="0"
+                  max="10"
+                  value={calcGrades[i]}
+                  onChange={(e) => setCalcGrades(calcGrades.map((v, j) => (j === i ? Number(e.target.value) : v)))}
+                />
+              </label>
+            </div>
+          ))}
+          <div className="calc-result">
+            <span>Estimated semester GPA</span>
+            <strong>{Number.isFinite(score) ? score.toFixed(2) : "0.00"}</strong>
+          </div>
+        </div>
+      </section>
+      <section className="panel student-panel">
+        <div className="panel-heading student-panel-heading">
+          <div>
+            <h2>My subjects</h2>
+            <p>Semester 5 · 2026–27</p>
+          </div>
+          <button className="button button-outline button-small" onClick={() => setShowCalc(!showCalc)}>
+            View full schedule <ArrowRight size={14} />
+          </button>
+        </div>
+        <div className="table-scroll">
+          <table className="student-table">
+            <thead>
+              <tr>
+                <th>SUBJECT</th>
+                <th>INSTRUCTOR</th>
+                <th>INTERNAL AVG.</th>
+                <th>ATTENDANCE</th>
+                <th>STATUS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {subjects.map((s, i) => {
+                const attRow = profile?.attendance.find((a) => a.subject_code === s.code)
+                const markRows = profile?.marks.filter((m) => m.subject_code === s.code) ?? []
+                const markPct = markRows.length
+                  ? Math.round(markRows.reduce((sum, m) => sum + m.pct, 0) / markRows.length)
+                  : [82, 74, 69, 88, 71][i % 5]
+                const attPct = attRow ? attRow.pct : [94, 90, 87, 96, 91][i % 5]
+                return (
+                  <tr key={s.code}>
+                    <td>
+                      <div className="subject-name-cell">
+                        <span className="subject-color" style={{ background: s.color }} />
+                        <span>
+                          <strong>{s.name}</strong>
+                          <small>{s.code}</small>
+                        </span>
+                      </div>
+                    </td>
+                    <td>{s.teacher}</td>
+                    <td>
+                      <strong>{markPct}%</strong>
+                    </td>
+                    <td>{attPct}%</td>
+                    <td>
+                      <span className={`risk-pill ${attPct < 85 ? "risk-medium" : "risk-low"}`}>
+                        <i />
+                        {attPct < 85 ? "Watch" : "On track"}
+                      </span>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {showCalc && (
+        <div className="info-note">
+          <Sparkles size={16} /> Your estimated GPA updates as you change subject credits and expected grades.
+        </div>
+      )}
+    </>
+  )
+}
+
+function AttendancePage({
+  students,
+  subjects,
+  attendanceSubject,
+  setAttendanceSubject,
+  attendanceDate,
+  setAttendanceDate,
+  importSelectedAttendance,
+  attendanceMode,
+  setAttendanceMode,
+  attendance,
+  setAttendance,
+  presentCount,
+  selectedFile,
+  handleFile,
+  downloadTemplate,
+  imported,
+  saved,
+  savingAttendance,
+  setShowConfirm,
+  notify,
+}: {
+  students: LiveStudentRow[]
+  subjects: Array<{ code: string; name: string }>
+  attendanceSubject: string
+  setAttendanceSubject: (v: string) => void
+  attendanceDate: string
+  setAttendanceDate: (v: string) => void
+  importSelectedAttendance: () => void
+  attendanceMode: "Manual entry" | "Excel upload"
+  setAttendanceMode: (v: "Manual entry" | "Excel upload") => void
+  attendance: Record<string, boolean>
+  setAttendance: (v: Record<string, boolean>) => void
+  presentCount: number
+  selectedFile: string
+  handleFile: (file?: File) => void
+  downloadTemplate: () => void
+  imported: boolean
+  saved: boolean
+  savingAttendance: boolean
+  setShowConfirm: (v: boolean) => void
+  notify: (s: string) => void
+}) {
+  const [search, setSearch] = useState("")
+  const [statusFilter, setStatusFilter] = useState("All students")
+  const list = students
+    .filter((s) => `${s.name} ${s.usn}`.toLowerCase().includes(search.toLowerCase()))
+    .filter((s) => (statusFilter === "All students" ? true : statusFilter === "Present" ? attendance[s.usn] : !attendance[s.usn]))
+  const totalCount = students.length
+
+  return (
+    <>
+      <PageIntro
+        title="Attendance"
+        subtitle="Record, import, and monitor class attendance."
+        action={
+          <button className="button button-outline" onClick={downloadTemplate}>
+            <Download size={15} /> Download template
+          </button>
+        }
+      />
+      <section className="attendance-kpis">
+        <div className="attendance-kpi">
+          <span className="metric-icon metric-blue">
+            <Users size={17} />
+          </span>
+          <span>
+            <small>Total students</small>
+            <strong>{totalCount}</strong>
+          </span>
+        </div>
+        <div className="attendance-kpi">
+          <span className="metric-icon metric-green">
+            <Check size={17} />
+          </span>
+          <span>
+            <small>Present today</small>
+            <strong>{presentCount}</strong>
+          </span>
+        </div>
+        <div className="attendance-kpi">
+          <span className="metric-icon metric-red">
+            <X size={17} />
+          </span>
+          <span>
+            <small>Absent today</small>
+            <strong>{totalCount - presentCount}</strong>
+          </span>
+        </div>
+        <div className="attendance-kpi">
+          <span className="metric-icon metric-amber">
+            <AlertTriangle size={17} />
+          </span>
+          <span>
+            <small>Below 85% attendance</small>
+            <strong>{String(students.filter((s) => s.attendance < 85).length).padStart(2, "0")}</strong>
+          </span>
+        </div>
+      </section>
+      <div className="attendance-toolbar">
+        <div className="tab-switch" role="tablist" aria-label="Attendance entry method">
+          <button
+            role="tab"
+            aria-selected={attendanceMode === "Manual entry"}
+            className={attendanceMode === "Manual entry" ? "tab-active" : ""}
+            onClick={() => setAttendanceMode("Manual entry")}
+          >
+            <ClipboardList size={15} /> Manual entry
+          </button>
+          <button
+            role="tab"
+            aria-selected={attendanceMode === "Excel upload"}
+            className={attendanceMode === "Excel upload" ? "tab-active" : ""}
+            onClick={() => setAttendanceMode("Excel upload")}
+          >
+            <FileSpreadsheet size={15} /> Excel upload
+          </button>
+        </div>
+        <div className="class-context">
+          <span className="live-dot" />
+          CS · Semester 5 · Section A
+        </div>
+      </div>
+      {attendanceMode === "Manual entry" ? (
+        <section className="panel attendance-panel">
+          <div className="attendance-selectors">
+            <label>
+              Subject
+              <select value={attendanceSubject} onChange={(e) => setAttendanceSubject(e.target.value)}>
+                {subjects.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.code} · {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Semester
+              <select defaultValue="5">
+                <option value="5">Semester 5</option>
+                <option value="6">Semester 6</option>
+              </select>
+            </label>
+            <label>
+              Date
+              <input type="date" value={attendanceDate} onChange={(e) => setAttendanceDate(e.target.value)} />
+            </label>
+            <div className="save-status">
+              {saved ? (
+                <>
+                  <Check size={14} /> Saved session loaded
+                </>
+              ) : (
+                <>
+                  <span className="draft-dot" /> Unsaved changes
+                </>
+              )}
+            </div>
+          </div>
+          <div className="attendance-summary">
+            <div>
+              <strong>Mark attendance</strong>
+              <span>
+                {attendanceDate} · {subjects.find((s) => s.code === attendanceSubject)?.name ?? attendanceSubject}
+              </span>
+            </div>
+            <div className="bulk-actions">
+              <button onClick={() => setAttendance(Object.fromEntries(students.map((s) => [s.usn, true])))}>
+                Mark all present
+              </button>
+              <button onClick={() => setAttendance(Object.fromEntries(students.map((s) => [s.usn, false])))}>
+                Mark all absent
+              </button>
+            </div>
+          </div>
+          <div className="table-controls attendance-controls">
+            <div className="search-field">
+              <Search size={15} />
+              <input placeholder="Search students..." value={search} onChange={(e) => setSearch(e.target.value)} />
+            </div>
+            <select className="filter-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option>All students</option>
+              <option>Present</option>
+              <option>Absent</option>
+            </select>
+            <div className="attendance-counts">
+              <span className="count-present">
+                <i /> {presentCount} present
+              </span>
+              <span className="count-absent">
+                <i /> {totalCount - presentCount} absent
+              </span>
+            </div>
+          </div>
+          <div className="table-scroll">
+            <table className="attendance-table">
+              <thead>
+                <tr>
+                  <th>STUDENT</th>
+                  <th>USN</th>
+                  <th>STATUS</th>
+                  <th className="align-right">ACTION</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.slice(0, 15).map((s) => (
+                  <tr key={s.usn}>
+                    <td>
+                      <div className="student-cell">
+                        <span className={`avatar avatar-student avatar-color-${s.usn.slice(-1)}`}>{s.initials}</span>
+                        <span>
+                          <strong>{s.name}</strong>
+                          <small>{s.email}</small>
+                        </span>
+                      </div>
+                    </td>
+                    <td className="mono-cell">{s.usn}</td>
+                    <td>
+                      <span className={`attendance-state ${attendance[s.usn] ? "state-present" : "state-absent"}`}>
+                        <i />
+                        {attendance[s.usn] ? "Present" : "Absent"}
+                      </span>
+                    </td>
+                    <td className="align-right">
+                      <div className="attendance-toggle">
+                        <button
+                          aria-label={`Mark ${s.name} present`}
+                          className={attendance[s.usn] ? "selected-present" : ""}
+                          onClick={() => setAttendance({ ...attendance, [s.usn]: true })}
+                        >
+                          <Check size={14} />
+                        </button>
+                        <button
+                          aria-label={`Mark ${s.name} absent`}
+                          className={!attendance[s.usn] ? "selected-absent" : ""}
+                          onClick={() => setAttendance({ ...attendance, [s.usn]: false })}
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="attendance-footer">
+            <span>
+              Showing <strong>{Math.min(list.length, 15)}</strong> of {totalCount} students
+            </span>
+            <div className="attendance-footer-actions">
+              <span className="backend-note">
+                <Bell size={13} /> Writes directly to PostgreSQL attendance table
+              </span>
+              <button className="button button-primary" onClick={() => setShowConfirm(true)} disabled={savingAttendance}>
+                <Check size={15} /> Save attendance
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <div className="upload-layout">
+          <section className="panel upload-panel">
+            <div className="panel-heading">
+              <div>
+                <h2>Import attendance</h2>
+                <p>Upload an Excel file to record attendance in bulk.</p>
+              </div>
+              <span className="step-badge">STEP 1 OF 2</span>
+            </div>
+            <button className="template-link" onClick={downloadTemplate}>
+              <FileSpreadsheet size={16} /> Download Excel template <Download size={14} />
+            </button>
+            <label
+              className="dropzone"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault()
+                handleFile(e.dataTransfer.files[0])
+              }}
+            >
+              <input type="file" accept=".xlsx" onChange={(e) => handleFile(e.target.files?.[0])} />
+              <span className="upload-icon">
+                <CloudUpload size={22} />
+              </span>
+              {selectedFile ? (
+                <>
+                  <strong>{selectedFile}</strong>
+                  <span>File selected · Click to replace</span>
+                </>
+              ) : (
+                <>
+                  <strong>Drop your Excel file here</strong>
+                  <span>
+                    or <b>browse files</b> from your device
+                  </span>
+                </>
+              )}
+              <small>Supports .xlsx · Max file size 10 MB</small>
+            </label>
+            <div className="upload-field-grid">
+              <label>
+                Subject
+                <select value={attendanceSubject} onChange={(e) => setAttendanceSubject(e.target.value)}>
+                  {subjects.map((s) => (
+                    <option key={s.code} value={s.code}>
+                      {s.code} · {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Attendance date
+                <input type="date" value={attendanceDate} onChange={(e) => setAttendanceDate(e.target.value)} />
+              </label>
+            </div>
+            <p className="mock-footnote">
+              Choose a workbook and click Validate and import. The API checks USNs and refuses duplicate sessions.
+            </p>
+            <div className="upload-actions">
+              <span>
+                <ShieldCheck size={14} /> Existing records are never silently overwritten.
+              </span>
+              <button className="button button-primary" disabled={!selectedFile} onClick={importSelectedAttendance}>
+                Validate and import <ArrowRight size={14} />
+              </button>
+            </div>
+          </section>
+          <section className="panel upload-guidance">
+            <div className="guidance-heading">
+              <div className="metric-icon metric-blue">
+                <FileSpreadsheet size={17} />
+              </div>
+              <div>
+                <h3>File requirements</h3>
+                <p>Keep your data consistent</p>
+              </div>
+            </div>
+            <ul className="requirement-list">
+              <li>
+                <Check size={14} />
+                <span>One row per student attendance record</span>
+              </li>
+              <li>
+                <Check size={14} />
+                <span>USN is used to match student records</span>
+              </li>
+              <li>
+                <Check size={14} />
+                <span>Dates should use YYYY-MM-DD format</span>
+              </li>
+              <li>
+                <Check size={14} />
+                <span>Status must be Present or Absent</span>
+              </li>
+            </ul>
+            <div className="columns-card">
+              <strong>Required columns</strong>
+              <div>
+                <span>USN</span>
+                <span>Student Name</span>
+                <span>Attendance Status</span>
+              </div>
+            </div>
+            <div className="guidance-alert">
+              <AlertTriangle size={15} />
+              <p>
+                <strong>Duplicate records found?</strong> Duplicate sessions return HTTP 409 so existing records remain unchanged.
+              </p>
+            </div>
+          </section>
+          {imported && (
+            <section className="panel preview-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Import preview</h2>
+                  <p>Review each row before confirming.</p>
+                </div>
+                <span className="step-badge step-ready">STEP 2 OF 2</span>
+              </div>
+              <div className="attendance-footer">
+                <button className="button button-primary" onClick={() => notify("Imported.")}>
+                  <Check size={14} /> Confirm import
+                </button>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+function MarksPage({
+  students,
+  subjects,
+  apiMarks,
+  authenticated,
+  role,
+  onOpenEnterMarks,
+  notify,
+}: {
+  students: LiveStudentRow[]
+  subjects: Array<{ code: string; name: string; average: number }>
+  apiMarks: ApiMark[]
+  authenticated: boolean
+  role: Role
+  onOpenEnterMarks: () => void
+  notify: (m: string) => void
+}) {
+  const [subject, setSubject] = useState(subjects[0]?.code ?? "CS501")
+
+  const rows = useMemo(() => {
+    if (authenticated && apiMarks.length > 0) {
+      const byUsn = new Map<
+        string,
+        { usn: string; name: string; ia1?: string; ia2?: string; ia3?: string; pcts: number[] }
+      >()
+      for (const m of apiMarks) {
+        if ((m.subject_code ?? "") !== subject) continue
+        const usn = m.usn ?? String(m.student_id)
+        const entry = byUsn.get(usn) ?? {
+          usn,
+          name: m.student_name ?? usn,
+          pcts: [],
+        }
+        const obt = Number(m.marks_obtained)
+        const max = Number(m.max_marks)
+        const pct = max > 0 ? (obt / max) * 100 : 0
+        entry.pcts.push(pct)
+        if (m.assessment_name === "IA 1") entry.ia1 = `${obt}/${max}`
+        else if (m.assessment_name === "IA 2") entry.ia2 = `${obt}/${max}`
+        else if (m.assessment_name === "IA 3") entry.ia3 = `${obt}/${max}`
+        byUsn.set(usn, entry)
+      }
+      return Array.from(byUsn.values())
+    }
+    return null
+  }, [authenticated, apiMarks, subject])
+
+  return (
+    <>
+      <PageIntro
+        title="Internal marks"
+        subtitle="Manage assessments and track subject-wise performance."
+        action={
+          role !== "Student" ? (
+            <button className="button button-primary" onClick={onOpenEnterMarks}>
+              <Plus size={15} /> Enter marks
+            </button>
+          ) : undefined
+        }
+      />
+      <section className="attendance-kpis">
+        <div className="attendance-kpi">
+          <span className="metric-icon metric-purple">
+            <ClipboardList size={17} />
+          </span>
+          <span>
+            <small>Marks records loaded</small>
+            <strong>{authenticated ? apiMarks.length : "Demo"}</strong>
+          </span>
+        </div>
+        <div className="attendance-kpi">
+          <span className="metric-icon metric-blue">
+            <BarChart3 size={17} />
+          </span>
+          <span>
+            <small>Subject average</small>
+            <strong>{subjects.find((s) => s.code === subject)?.average ?? 72}%</strong>
+          </span>
+        </div>
+        <div className="attendance-kpi">
+          <span className="metric-icon metric-green">
+            <Check size={17} />
+          </span>
+          <span>
+            <small>Subjects tracked</small>
+            <strong>{subjects.length}</strong>
+          </span>
+        </div>
+      </section>
+      <section className="panel student-panel">
+        <div className="panel-heading student-panel-heading">
+          <div>
+            <h2>Assessment records</h2>
+            <p>Semester 5 · Internal Assessment 1, 2, and 3</p>
+          </div>
+          <div className="subject-select-wrap">
+            <label htmlFor="marks-subject">Subject</label>
+            <select id="marks-subject" value={subject} onChange={(e) => setSubject(e.target.value)}>
+              {subjects.map((s) => (
+                <option key={s.code} value={s.code}>
+                  {s.code} · {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table className="student-table">
+            <thead>
+              <tr>
+                <th>STUDENT</th>
+                <th>USN</th>
+                <th>IA 1</th>
+                <th>IA 2</th>
+                <th>IA 3</th>
+                <th>AVERAGE</th>
+                <th>STATUS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows
+                ? rows.slice(0, 15).map((r) => {
+                    const avg = r.pcts.length ? Math.round(r.pcts.reduce((a, b) => a + b, 0) / r.pcts.length) : 0
+                    return (
+                      <tr key={r.usn}>
+                        <td>
+                          <div className="student-cell">
+                            <span className={`avatar avatar-student avatar-color-${r.usn.slice(-1)}`}>
+                              {initialsOf(r.name)}
+                            </span>
+                            <strong>{r.name}</strong>
+                          </div>
+                        </td>
+                        <td className="mono-cell">{r.usn}</td>
+                        <td>{r.ia1 ?? "—"}</td>
+                        <td>{r.ia2 ?? "—"}</td>
+                        <td>{r.ia3 ?? "—"}</td>
+                        <td>
+                          <strong>{avg}%</strong>
+                        </td>
+                        <td>
+                          <span className={`risk-pill ${avg < 50 ? "risk-high" : "risk-low"}`}>
+                            <i />
+                            {avg < 50 ? "Needs review" : "Complete"}
+                          </span>
+                        </td>
+                      </tr>
+                    )
+                  })
+                : students.slice(0, 10).map((s, i) => {
+                    const a = [24, 19, 26, 16, 22, 14, 27, 21, 23, 18][i]
+                    const b = [25, 21, 24, 19, 20, 13, 26, 23, 18, 22][i]
+                    const c = [22, 24, 23, 17, 26, 15, 22, 25, 21, 19][i]
+                    return (
+                      <tr key={s.usn}>
+                        <td>
+                          <div className="student-cell">
+                            <span className={`avatar avatar-student avatar-color-${s.usn.slice(-1)}`}>{s.initials}</span>
+                            <strong>{s.name}</strong>
+                          </div>
+                        </td>
+                        <td className="mono-cell">{s.usn}</td>
+                        <td>{a} / 30</td>
+                        <td>{b} / 30</td>
+                        <td>{c} / 30</td>
+                        <td>
+                          <strong>{Math.round(((a + b + c) / 90) * 100)}%</strong>
+                        </td>
+                        <td>
+                          <span className={`risk-pill ${s.risk === "High" ? "risk-high" : "risk-low"}`}>
+                            <i />
+                            {s.risk === "High" ? "Needs review" : "Complete"}
+                          </span>
+                        </td>
+                      </tr>
+                    )
+                  })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section className="dashboard-grid" style={{ marginTop: 14 }}>
+        <div className="panel performance-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Subject-wise average</h2>
+              <p>Internal assessment scores · out of 100</p>
+            </div>
+          </div>
+          <div className="subject-chart">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={subjects} margin={{ top: 10, right: 15, left: -22, bottom: 0 }}>
+                <CartesianGrid vertical={false} stroke="#eef0f4" />
+                <XAxis dataKey="code" axisLine={false} tickLine={false} tick={{ fill: "#8791a2", fontSize: 10 }} />
+                <YAxis domain={[0, 100]} axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 10 }} />
+                <Tooltip />
+                <Bar dataKey="average" fill="#5279ef" radius={[5, 5, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+        <div className="panel upload-guidance">
+          <div className="guidance-heading">
+            <div className="metric-icon metric-blue">
+              <FileSpreadsheet size={17} />
+            </div>
+            <div>
+              <h3>Quick mark entry</h3>
+              <p>Upsert IA 1 / IA 2 / IA 3 scores directly via API</p>
+            </div>
+          </div>
+          <button className="dropzone marks-drop" onClick={onOpenEnterMarks}>
+            <Plus size={22} />
+            <strong>Enter or update marks</strong>
+            <span>Validates bounds and updates student risk</span>
+          </button>
+          <button className="template-link" onClick={() => notify("Use the Enter marks button to update any student assessment.")}>
+            <Sparkles size={14} /> Saved directly to internal_marks table
+          </button>
+        </div>
+      </section>
+    </>
+  )
+}
+
+function RiskPage({
+  students,
+  counts,
+  liveRisk,
+  onSelect,
+}: {
+  students: LiveStudentRow[]
+  counts: { Low: number; Medium: number; High: number }
+  liveRisk: boolean
+  onSelect: (s: LiveStudentRow) => void
+}) {
+  return (
+    <>
+      <PageIntro
+        title="Academic risk"
+        subtitle="Early-warning signals to support timely student intervention."
+        action={
+          <button className="button button-outline">
+            <Download size={15} /> {liveRisk ? "Live classifier" : "Demo data"}
+          </button>
+        }
+      />
+      <div className="risk-disclaimer">
+        <ShieldCheck size={17} />
+        <span>
+          <strong>Early-warning indicator</strong>{" "}
+          {liveRisk
+            ? "Risk classification is computed live by the backend rule-based classifier (attendance ≥ 85% and marks ≥ 60% = Low Risk)."
+            : "Sign in as HOD or Advisor to compute live risk classifications from PostgreSQL."}
+        </span>
+      </div>
+      <section className="metrics-grid risk-metrics">
+        <MetricCard icon={<ShieldCheck size={18} />} label="Low risk" value={String(counts.Low).padStart(2, "0")} trend="Performing on track" trendKind="positive" tone="green" />
+        <MetricCard icon={<AlertTriangle size={18} />} label="Medium risk" value={String(counts.Medium).padStart(2, "0")} trend="Monitor progress" trendKind="neutral" tone="amber" />
+        <MetricCard icon={<AlertTriangle size={18} />} label="High risk" value={String(counts.High).padStart(2, "0")} trend="Intervention recommended" trendKind="negative" tone="red" />
+        <MetricCard icon={<Users size={18} />} label="Students reviewed" value={String(students.length)} trend="Active semester" trendKind="neutral" tone="blue" />
+      </section>
+      <section className="dashboard-grid">
+        <div className="panel performance-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Risk trend</h2>
+              <p>Student count by classification over time</p>
+            </div>
+            <button className="select-like">
+              Last 6 months <ChevronDown size={13} />
+            </button>
+          </div>
+          <div className="risk-trend-chart">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart
+                data={[
+                  { month: "Jun", low: 39, medium: 14, high: 5 },
+                  { month: "Jul", low: 41, medium: 12, high: 5 },
+                  { month: "Aug", low: 43, medium: 12, high: 3 },
+                  { month: "Sep", low: 44, medium: 11, high: 3 },
+                  { month: "Oct", low: 45, medium: 10, high: 3 },
+                  { month: "Nov", low: counts.Low, medium: counts.Medium, high: counts.High },
+                ]}
+                margin={{ top: 12, right: 10, left: -22, bottom: 0 }}
+              >
+                <CartesianGrid vertical={false} stroke="#eef0f4" strokeDasharray="3 4" />
+                <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} />
+                <YAxis axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} />
+                <Tooltip />
+                <Area type="monotone" dataKey="low" stackId="1" stroke="#43b58e" fill="#43b58e" fillOpacity={0.17} />
+                <Area type="monotone" dataKey="medium" stackId="2" stroke="#efb649" fill="#efb649" fillOpacity={0.18} />
+                <Area type="monotone" dataKey="high" stackId="3" stroke="#e67570" fill="#e67570" fillOpacity={0.2} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="chart-legend">
+            <span>
+              <i className="legend-green" /> Low risk
+            </span>
+            <span>
+              <i className="legend-amber" /> Medium risk
+            </span>
+            <span>
+              <i className="legend-red" /> High risk
+            </span>
+          </div>
+        </div>
+        <div className="panel intervention-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Suggested interventions</h2>
+              <p>Prioritized by risk indicators</p>
+            </div>
+          </div>
+          {students
+            .filter((s) => s.risk === "High")
+            .slice(0, 3)
+            .map((s, i) => (
+              <div className="intervention-item" key={s.usn}>
+                <span className="intervention-number">0{i + 1}</span>
+                <div>
+                  <strong>{s.name}</strong>
+                  <span>
+                    {s.attendance}% attendance · {s.internal}% internal avg.
+                  </span>
+                  <small>{s.factors?.[0] ?? (s.attendance < 80 ? "Schedule an attendance check-in" : "Review recent assessment performance")}</small>
+                </div>
+                <button className="icon-button" onClick={() => onSelect(s)} aria-label={`View ${s.name}`}>
+                  <ArrowRight size={15} />
+                </button>
+              </div>
+            ))}
+        </div>
+      </section>
+      <section className="panel student-panel">
+        <div className="panel-heading student-panel-heading">
+          <div>
+            <h2>Students requiring attention</h2>
+            <p>Understandable contributing factors for flagged students</p>
+          </div>
+          <button className="button button-outline button-small">
+            <Filter size={14} /> Flagged students
+          </button>
+        </div>
+        <div className="table-scroll">
+          <table className="student-table">
+            <thead>
+              <tr>
+                <th>STUDENT</th>
+                <th>USN</th>
+                <th>ATTENDANCE</th>
+                <th>INTERNAL AVG.</th>
+                <th>RISK</th>
+                <th>CONTRIBUTING FACTORS</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {students
+                .filter((s) => s.risk !== "Low")
+                .slice(0, 15)
+                .map((s) => (
+                  <tr key={s.usn} className="clickable-row" onClick={() => onSelect(s)}>
+                    <td>
+                      <div className="student-cell">
+                        <span className={`avatar avatar-student avatar-color-${s.usn.slice(-1)}`}>{s.initials}</span>
+                        <strong>{s.name}</strong>
+                      </div>
+                    </td>
+                    <td className="mono-cell">{s.usn}</td>
+                    <td>
+                      <span className={s.attendance < 85 ? "text-warn" : ""}>{s.attendance}%</span>
+                    </td>
+                    <td>{s.internal}%</td>
+                    <td>
+                      <span className={`risk-pill ${riskColor[s.risk]}`}>
+                        <i />
+                        {s.risk}
+                      </span>
+                    </td>
+                    <td>
+                      <span className="factor-copy">
+                        {s.factors?.length
+                          ? s.factors.join(" · ")
+                          : s.attendance < 80
+                            ? `Attendance is ${s.attendance}%`
+                            : "Internal assessment average below target"}
+                      </span>
+                    </td>
+                    <td>
+                      <ArrowRight size={14} />
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
+  )
+}
+
+function AnalyticsPage({
+  overview,
+  subjects,
+  atRiskCount,
+}: {
+  overview: DepartmentOverviewResponse | null
+  subjects: Array<{ code: string; name: string; teacher: string; average: number; attendance: number; color: string }>
+  atRiskCount: number
+}) {
+  return (
+    <>
+      <PageIntro
+        title="Analytics"
+        subtitle="Explore trends across attendance, assessments, and student progress."
+        action={
+          <button className="button button-outline">
+            <CalendarCheck2 size={14} /> Semester 5 <ChevronDown size={13} />
+          </button>
+        }
+      />
+      <section className="metrics-grid">
+        <MetricCard
+          icon={<BarChart3 size={18} />}
+          label="Average internal score"
+          value={`${overview?.average_marks_pct ?? 72.4}%`}
+          trend={overview ? "Live PostgreSQL aggregate" : "6.2% from last semester"}
+          trendKind="positive"
+          tone="blue"
+        />
+        <MetricCard
+          icon={<CalendarCheck2 size={18} />}
+          label="Average attendance"
+          value={`${overview?.average_attendance_pct ?? 89.2}%`}
+          trend={overview ? "Across active students" : "2.1% from last month"}
+          trendKind="positive"
+          tone="green"
+        />
+        <MetricCard
+          icon={<GraduationCap size={19} />}
+          label="Average CGPA"
+          value={(overview?.class_average_cgpa ?? 7.82).toFixed(2)}
+          trend="Estimated from internals"
+          trendKind="positive"
+          tone="purple"
+        />
+        <MetricCard
+          icon={<Users size={18} />}
+          label="At-risk students"
+          value={String(atRiskCount)}
+          trend="Medium + High risk"
+          trendKind="negative"
+          tone="red"
+        />
+      </section>
+      <section className="dashboard-grid">
+        <div className="panel performance-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Performance & attendance</h2>
+              <p>Monthly class averages · current semester</p>
+            </div>
+          </div>
+          <div className="performance-chart tall-chart">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={performanceTrend} margin={{ top: 10, right: 5, left: -22, bottom: 0 }}>
+                <CartesianGrid vertical={false} stroke="#eef0f4" />
+                <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} />
+                <YAxis axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} />
+                <Tooltip />
+                <Area type="monotone" dataKey="average" stroke="#5279ef" fill="#5279ef" fillOpacity={0.1} />
+                <Area type="monotone" dataKey="attendance" stroke="#38ab87" fill="#38ab87" fillOpacity={0.06} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="chart-legend">
+            <span>
+              <i className="legend-blue" /> Internal average
+            </span>
+            <span>
+              <i className="legend-green" /> Attendance
+            </span>
+          </div>
+        </div>
+        <div className="panel performance-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Subject comparison</h2>
+              <p>Average internal marks by subject</p>
+            </div>
+          </div>
+          <div className="subject-chart taller-chart">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={subjects} layout="vertical" margin={{ top: 4, right: 12, left: 0, bottom: 0 }} barSize={18}>
+                <CartesianGrid horizontal={false} stroke="#eef0f4" />
+                <XAxis type="number" domain={[0, 100]} axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 10 }} />
+                <YAxis dataKey="code" type="category" axisLine={false} tickLine={false} tick={{ fill: "#798395", fontSize: 10 }} width={52} />
+                <Tooltip />
+                <Bar dataKey="average" fill="#5279ef" radius={[0, 5, 5, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </section>
+      <section className="panel student-panel">
+        <div className="panel-heading student-panel-heading">
+          <div>
+            <h2>Subject-level metrics</h2>
+            <p>Performance and attendance by course</p>
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table className="student-table">
+            <thead>
+              <tr>
+                <th>SUBJECT</th>
+                <th>INSTRUCTOR</th>
+                <th>CLASS AVERAGE</th>
+                <th>ATTENDANCE</th>
+                <th>STATUS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {subjects.map((s) => (
+                <tr key={s.code}>
+                  <td>
+                    <div className="subject-name-cell">
+                      <span className="subject-color" style={{ background: s.color }} />
+                      <span>
+                        <strong>{s.name}</strong>
+                        <small>{s.code}</small>
+                      </span>
+                    </div>
+                  </td>
+                  <td>{s.teacher}</td>
+                  <td>
+                    <strong>{s.average}%</strong>
+                  </td>
+                  <td>{s.attendance}%</td>
+                  <td>
+                    <span className="chart-up">
+                      <ArrowUpRight size={13} /> {s.attendance < 85 ? "Monitor" : "Healthy"}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
+  )
+}
+
+function ReportsPage({
+  subjects,
+  notify,
+}: {
+  subjects: Array<{ code: string; name: string }>
+  notify: (m: string) => void
+}) {
+  const [report, setReport] = useState("Overall class performance")
+  return (
+    <>
+      <PageIntro title="Reports" subtitle="Generate and export academic reports for your department." />
+      <section className="report-layout">
+        <div className="panel report-builder">
+          <div className="panel-heading">
+            <div>
+              <h2>Build a report</h2>
+              <p>Choose a report type and refine its scope.</p>
+            </div>
+            <span className="metric-icon metric-blue">
+              <FileBarChart2 size={17} />
+            </span>
+          </div>
+          <label className="form-label">
+            Report type
+            <select value={report} onChange={(e) => setReport(e.target.value)}>
+              <option>Overall class performance</option>
+              <option>Subject-wise performance</option>
+              <option>Attendance summary</option>
+              <option>Internal assessment marks</option>
+              <option>Academic risk analysis</option>
+              <option>Individual student performance</option>
+            </select>
+          </label>
+          <div className="report-filters">
+            <label className="form-label">
+              Semester
+              <select>
+                <option>Semester 5 · 2026–27</option>
+                <option>Semester 4 · 2025–26</option>
+              </select>
+            </label>
+            <label className="form-label">
+              Subject
+              <select>
+                <option>All subjects</option>
+                {subjects.map((s) => (
+                  <option key={s.code}>
+                    {s.code} · {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-label">
+              From date
+              <input type="date" defaultValue="2026-10-01" />
+            </label>
+            <label className="form-label">
+              To date
+              <input type="date" defaultValue="2026-11-23" />
+            </label>
+            <label className="form-label">
+              Risk category
+              <select>
+                <option>All risk categories</option>
+                <option>High risk</option>
+                <option>Medium risk</option>
+                <option>Low risk</option>
+              </select>
+            </label>
+          </div>
+          <div className="report-actions">
+            <button className="button button-outline" onClick={() => notify("Excel export endpoint can be added in the next phase.")}>
+              <FileSpreadsheet size={15} /> Export Excel
+            </button>
+            <button className="button button-primary" onClick={() => notify("PDF export is planned for the next phase.")}>
+              <Download size={15} /> Generate PDF
+            </button>
+          </div>
+        </div>
+        <div className="panel recent-reports">
+          <div className="panel-heading">
+            <div>
+              <h2>Recent reports</h2>
+              <p>Reports generated by your department</p>
+            </div>
+          </div>
+          {["Semester 5 attendance summary", "CS501 internal assessment overview", "At-risk students · November 2026"].map((r, i) => (
+            <div className="recent-report" key={r}>
+              <span className="file-icon">
+                <FileBarChart2 size={16} />
+              </span>
+              <div>
+                <strong>{r}</strong>
+                <small>{["Nov 22, 2026 · PDF", "Nov 18, 2026 · Excel", "Nov 15, 2026 · PDF"][i]}</small>
+              </div>
+              <button className="icon-button" onClick={() => notify("Downloadable report exports are planned next.")} aria-label="Download report">
+                <Download size={15} />
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
+  )
+}
+
+function NotificationsPage({
+  notifications,
+  authenticated,
+  onMarkAllRead,
+}: {
+  notifications: ApiNotification[]
+  authenticated: boolean
+  onMarkAllRead: () => void
+}) {
+  return (
+    <>
+      <PageIntro
+        title="Notifications"
+        subtitle="Stay up to date with academic activity and student alerts."
+        action={
+          authenticated ? (
+            <button className="button button-outline" onClick={onMarkAllRead}>
+              Mark all as read
+            </button>
+          ) : undefined
+        }
+      />
+      <section className="panel notifications-panel">
+        <div className="notification-date">{authenticated ? "YOUR NOTIFICATIONS" : "SAMPLE NOTIFICATIONS"}</div>
+        {authenticated && notifications.length > 0 ? (
+          notifications.map((n) => (
+            <div className="notification-row" key={n.id}>
+              <span className={`notification-symbol ${n.read ? "notification-success" : "notification-alert"}`}>
+                {n.read ? <Check size={16} /> : <AlertTriangle size={16} />}
+              </span>
+              <div>
+                <strong>{n.title}</strong>
+                <p>{n.body}</p>
+                <small>{new Date(n.created_at).toLocaleString()}</small>
+              </div>
+              {!n.read && <span className="unread-dot" />}
+            </div>
+          ))
+        ) : (
+          [
+            {
+              title: "Attendance below 85%",
+              body: "Aarav Sharma is below the 85% threshold across Semester 5 subjects.",
+              time: "Sample alert",
+              type: "alert",
+            },
+            {
+              title: "Internal marks available",
+              body: "Sign in to load your live notification feed from PostgreSQL.",
+              time: "Sample info",
+              type: "success",
+            },
+          ].map((n) => (
+            <div className="notification-row" key={n.title}>
+              <span className={`notification-symbol notification-${n.type}`}>
+                {n.type === "alert" ? <AlertTriangle size={16} /> : <Check size={16} />}
+              </span>
+              <div>
+                <strong>{n.title}</strong>
+                <p>{n.body}</p>
+                <small>{n.time}</small>
+              </div>
+              <span className="unread-dot" />
+            </div>
+          ))
+        )}
+      </section>
+    </>
+  )
+}
+
+function SettingsPage({
+  role,
+  apiConnected,
+  authUser,
+  onOpenLogin,
+}: {
+  role: Role
+  apiConnected: boolean
+  authUser: AuthUser | null
+  onOpenLogin: () => void
+}) {
+  const [advisorAccess, setAdvisorAccess] = useState(true)
+  return (
+    <>
+      <PageIntro title="Settings" subtitle="Manage your workspace preferences and access controls." />
+      <section className="settings-layout">
+        <div className="panel settings-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Workspace</h2>
+              <p>Department configuration</p>
+            </div>
+          </div>
+          <div className="setting-row">
+            <div>
+              <strong>Department</strong>
+              <span>Computer Science & Engineering</span>
+            </div>
+            <button className="button button-outline button-small">Active</button>
+          </div>
+          <div className="setting-row">
+            <div>
+              <strong>Academic year</strong>
+              <span>2026–27 · Semester 5</span>
+            </div>
+            <button className="button button-outline button-small">Current</button>
+          </div>
+          <div className="setting-row">
+            <div>
+              <strong>Signed-in account</strong>
+              <span>{authUser ? `${authUser.email} (${authUser.role})` : "Not signed in (Demo preview)"}</span>
+            </div>
+            {!authUser && (
+              <button className="button button-primary button-small" onClick={onOpenLogin}>
+                Sign in
+              </button>
+            )}
+          </div>
+        </div>
+        {role === "HOD" ? (
+          <div className="panel settings-panel">
+            <div className="panel-heading">
+              <div>
+                <h2>Access management</h2>
+                <p>Grant class advisor access to department data.</p>
+              </div>
+              <ShieldCheck size={20} className="settings-shield" />
+            </div>
+            <div className="setting-row">
+              <div>
+                <strong>Class Advisor access</strong>
+                <span>advisor@edutrack.demo.invalid · Academic analytics</span>
+              </div>
+              <button
+                role="switch"
+                aria-checked={advisorAccess}
+                className={`switch-button ${advisorAccess ? "switch-on" : ""}`}
+                onClick={() => setAdvisorAccess(!advisorAccess)}
+              >
+                <i />
+              </button>
+            </div>
+            <div className="access-note">
+              <ShieldCheck size={14} />
+              {advisorAccess
+                ? "The Class Advisor can view students, attendance, marks, and risk analysis."
+                : "Class Advisor access is currently disabled."}
+            </div>
+          </div>
+        ) : (
+          <div className="panel settings-panel">
+            <div className="panel-heading">
+              <div>
+                <h2>Your access</h2>
+                <p>Permissions for your assigned role</p>
+              </div>
+            </div>
+            <div className="access-note">
+              <ShieldCheck size={15} />
+              {role === "Class Advisor"
+                ? "You can view department attendance, marks, and risk analytics."
+                : role === "Subject Teacher"
+                  ? "You can record attendance, add students, and enter internal marks."
+                  : "You can view your own attendance, marks, CGPA estimate, and notifications."}
+            </div>
+          </div>
+        )}
+        <div className="panel settings-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Integrations</h2>
+              <p>Live FastAPI & PostgreSQL backend status</p>
+            </div>
+          </div>
+          <div className="integration-placeholder">
+            <span className="metric-icon metric-purple">
+              <Command size={17} />
+            </span>
+            <div>
+              <strong>FastAPI backend</strong>
+              <span>{apiConnected ? "Connected · PostgreSQL healthy" : "Not reachable on localhost:8000"}</span>
+            </div>
+            <span className={`risk-pill ${apiConnected ? "risk-low" : "risk-high"}`}>
+              <i />
+              {apiConnected ? "Online" : "Offline"}
+            </span>
+          </div>
+        </div>
+      </section>
+    </>
+  )
+}
+
+function StudentDrawer({
+  student,
+  liveProfile,
+  subjects,
+  close,
+}: {
+  student: LiveStudentRow
+  liveProfile: StudentProfileResponse | null
+  subjects: Array<{ code: string; name: string }>
+  close: () => void
+}) {
+  const displayAtt = liveProfile?.risk.attendance_pct ?? student.attendance
+  const displayMarks = liveProfile?.risk.avg_marks_pct ?? student.internal
+  const displayCgpa = liveProfile?.cgpa_estimate.cgpa ?? student.cgpa
+  const displayFactors = liveProfile?.risk.factors ?? student.factors
+
+  return (
+    <div
+      className="drawer-backdrop"
+      onMouseDown={(e) => {
+        if (e.currentTarget === e.target) close()
+      }}
+    >
+      <aside className="student-drawer" role="dialog" aria-modal="true" aria-label={`${student.name} student profile`}>
+        <div className="drawer-top">
+          <span>STUDENT PROFILE</span>
+          <button className="icon-button" onClick={close} aria-label="Close profile">
+            <X size={18} />
+          </button>
+        </div>
+        <div className="drawer-identity">
+          <span className={`avatar drawer-avatar avatar-color-${student.usn.slice(-1)}`}>{student.initials}</span>
+          <div>
+            <h2>{student.name}</h2>
+            <span>
+              {student.usn} · Semester {student.semester}
+            </span>
+          </div>
+        </div>
+        <div className="drawer-status">
+          <span className={`risk-pill ${riskColor[student.risk]}`}>
+            <i />
+            {student.risk} academic risk
+          </span>
+          <span>{liveProfile ? "Live DB profile" : "Summary view"}</span>
+        </div>
+        <div className="drawer-kpis">
+          <div>
+            <span>CGPA</span>
+            <strong>{displayCgpa.toFixed(1)}</strong>
+          </div>
+          <div>
+            <span>Attendance</span>
+            <strong>{displayAtt}%</strong>
+          </div>
+          <div>
+            <span>Internal avg.</span>
+            <strong>{displayMarks}%</strong>
+          </div>
+        </div>
+        <div className="drawer-section">
+          <h3>Subject attendance</h3>
+          {liveProfile?.attendance.length
+            ? liveProfile.attendance.map((a) => (
+                <div className="drawer-subject" key={a.subject_code}>
+                  <div>
+                    <strong>{a.subject_name}</strong>
+                    <span>{a.subject_code}</span>
+                  </div>
+                  <div className="drawer-progress">
+                    <i style={{ width: `${a.pct}%` }} />
+                  </div>
+                  <span>{a.pct}%</span>
+                </div>
+              ))
+            : subjects.slice(0, 4).map((s, i) => (
+                <div className="drawer-subject" key={s.code}>
+                  <div>
+                    <strong>{s.name}</strong>
+                    <span>{s.code}</span>
+                  </div>
+                  <div className="drawer-progress">
+                    <i style={{ width: `${Math.max(25, student.attendance - i * 3)}%` }} />
+                  </div>
+                  <span>{Math.max(25, student.attendance - i * 3)}%</span>
+                </div>
+              ))}
+        </div>
+        <div className="drawer-section">
+          <h3>Risk factors</h3>
+          {displayFactors?.length ? (
+            displayFactors.map((f) => (
+              <div className="drawer-factor" key={f}>
+                <AlertTriangle size={15} />
+                <span>{f}</span>
+              </div>
+            ))
+          ) : (
+            <>
+              <div className="drawer-factor">
+                <AlertTriangle size={15} />
+                <span>
+                  {student.attendance < 85
+                    ? `Attendance is ${student.attendance}%, below the 85% threshold.`
+                    : "Attendance is within the expected range."}
+                </span>
+              </div>
+              <div className="drawer-factor">
+                <Activity size={15} />
+                <span>
+                  {student.internal < 60
+                    ? `Internal assessment average is ${student.internal}%, below target.`
+                    : "Internal assessment performance is on track."}
+                </span>
+              </div>
+            </>
+          )}
+        </div>
+        <div className="drawer-actions">
+          <button className="button button-outline" onClick={close}>
+            Close profile
+          </button>
+        </div>
+      </aside>
+    </div>
+  )
+}

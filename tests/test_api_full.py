@@ -1,0 +1,281 @@
+from sqlalchemy import select
+
+from app.core.security import create_access_token
+from app.models.academic import Notification, Student, User
+
+
+def _register_hod_and_login(client, email="hod@college.edu", password="password123"):
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": password, "role": "hod"},
+    )
+    assert reg.status_code == 201
+    token_resp = client.post(
+        "/api/v1/auth/login",
+        data={"username": email, "password": password},
+    )
+    assert token_resp.status_code == 200
+    return token_resp.json()["access_token"]
+
+
+def _auth_headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_auth_bootstrap_login_and_rbac(client):
+    hod_token = _register_hod_and_login(client)
+
+    # Second open /register must be blocked once a user exists
+    blocked = client.post(
+        "/api/v1/auth/register",
+        json={"email": "other@college.edu", "password": "password123", "role": "hod"},
+    )
+    assert blocked.status_code == 403
+
+    # /auth/me returns current user
+    me = client.get("/api/v1/auth/me", headers=_auth_headers(hod_token))
+    assert me.status_code == 200
+    assert me.json()["role"] == "hod"
+
+    # HOD can create a teacher account via /register-user
+    created_teacher = client.post(
+        "/api/v1/auth/register-user",
+        json={"email": "teacher@college.edu", "password": "password123", "role": "teacher"},
+        headers=_auth_headers(hod_token),
+    )
+    assert created_teacher.status_code == 201
+    assert created_teacher.json()["role"] == "teacher"
+
+    teacher_token = client.post(
+        "/api/v1/auth/login",
+        data={"username": "teacher@college.edu", "password": "password123"},
+    ).json()["access_token"]
+
+    # Non-HOD cannot call /register-user
+    forbidden = client.post(
+        "/api/v1/auth/register-user",
+        json={"email": "another@college.edu", "password": "password123", "role": "student"},
+        headers=_auth_headers(teacher_token),
+    )
+    assert forbidden.status_code == 403
+
+    # Invalid JWT sub fails cleanly with 401
+    bad_token = create_access_token({"sub": "not-an-int", "role": "hod"})
+    unauth = client.get("/api/v1/auth/me", headers=_auth_headers(bad_token))
+    assert unauth.status_code == 401
+
+
+def test_student_and_subject_crud_with_roles(client):
+    hod_token = _register_hod_and_login(client)
+    client.post(
+        "/api/v1/auth/register-user",
+        json={"email": "teacher@college.edu", "password": "password123", "role": "teacher"},
+        headers=_auth_headers(hod_token),
+    )
+    teacher_token = client.post(
+        "/api/v1/auth/login",
+        data={"username": "teacher@college.edu", "password": "password123"},
+    ).json()["access_token"]
+
+    # Teacher can create & update student
+    created = client.post(
+        "/api/v1/students",
+        json={
+            "usn": "4ad23cs002",
+            "full_name": "Ananya Rao",
+            "email": "ananya@college.edu",
+            "semester": 5,
+        },
+        headers=_auth_headers(teacher_token),
+    )
+    assert created.status_code == 201
+    assert created.json()["usn"] == "4AD23CS002"
+
+    # Search finds Ananya
+    listed = client.get("/api/v1/students", params={"search": "Ananya"})
+    assert listed.status_code == 200
+    assert [s["usn"] for s in listed.json()] == ["4AD23CS002"]
+
+    # Patch updates name
+    updated = client.patch(
+        "/api/v1/students/4AD23CS002",
+        json={"full_name": "Ananya R."},
+        headers=_auth_headers(teacher_token),
+    )
+    assert updated.status_code == 200
+    assert updated.json()["full_name"] == "Ananya R."
+
+    # Teacher cannot delete student or create subject (HOD only)
+    assert client.delete("/api/v1/students/4AD23CS002", headers=_auth_headers(teacher_token)).status_code == 403
+    assert client.post(
+        "/api/v1/subjects",
+        json={"code": "CS502", "name": "Cloud Computing", "semester": 5},
+        headers=_auth_headers(teacher_token),
+    ).status_code == 403
+
+    # HOD can create subject & soft-delete student
+    subj = client.post(
+        "/api/v1/subjects",
+        json={"code": "cs502", "name": "Cloud Computing", "semester": 5},
+        headers=_auth_headers(hod_token),
+    )
+    assert subj.status_code == 201
+    assert subj.json()["code"] == "CS502"
+
+    deleted = client.delete("/api/v1/students/4AD23CS002", headers=_auth_headers(hod_token))
+    assert deleted.status_code == 204
+    assert client.get("/api/v1/students/4AD23CS002").status_code == 404
+
+
+def test_marks_analytics_risk_dashboards_and_notifications(client):
+    hod_token = _register_hod_and_login(client)
+
+    # Seed attendance for 4AD23CS001 (1 present, 1 absent => 50% attendance)
+    for d, present in [("2026-11-20", True), ("2026-11-21", False)]:
+        resp = client.post(
+            "/api/v1/attendance",
+            json={"subject_code": "CS501", "session_date": d, "records": [{"usn": "4AD23CS001", "present": present}]},
+        )
+        assert resp.status_code == 201
+
+    # Validation rejects marks_obtained > max_marks cleanly with 422
+    invalid_mark = client.post(
+        "/api/v1/marks",
+        json={
+            "usn": "4AD23CS001",
+            "subject_code": "CS501",
+            "assessment_name": "IA 1",
+            "marks_obtained": 35,
+            "max_marks": 30,
+        },
+        headers=_auth_headers(hod_token),
+    )
+    assert invalid_mark.status_code == 422
+
+    # Create and upsert mark
+    created_mark = client.post(
+        "/api/v1/marks",
+        json={
+            "usn": "4AD23CS001",
+            "subject_code": "CS501",
+            "assessment_name": "IA 1",
+            "marks_obtained": 12,
+            "max_marks": 30,
+        },
+        headers=_auth_headers(hod_token),
+    )
+    assert created_mark.status_code == 201
+    assert created_mark.json()["usn"] == "4AD23CS001"
+    assert created_mark.json()["subject_code"] == "CS501"
+
+    upserted_mark = client.post(
+        "/api/v1/marks",
+        json={
+            "usn": "4AD23CS001",
+            "subject_code": "CS501",
+            "assessment_name": "IA 1",
+            "marks_obtained": 15,
+            "max_marks": 30,
+        },
+        headers=_auth_headers(hod_token),
+    )
+    assert upserted_mark.status_code == 201
+    assert float(upserted_mark.json()["marks_obtained"]) == 15.0
+
+    marks_list = client.get("/api/v1/marks", params={"usn": "4AD23CS001"}, headers=_auth_headers(hod_token))
+    assert marks_list.status_code == 200
+    assert len(marks_list.json()) == 1
+
+    # Attendance analytics flags 4AD23CS001 (50% < 85%)
+    att_summary = client.get("/api/v1/analytics/attendance", headers=_auth_headers(hod_token))
+    assert att_summary.status_code == 200
+    assert att_summary.json()["alert_count"] == 1
+    assert att_summary.json()["records"][0]["attendance_pct"] == 50.0
+
+    # Marks analytics
+    marks_summary = client.get("/api/v1/analytics/marks", headers=_auth_headers(hod_token))
+    assert marks_summary.status_code == 200
+    assert marks_summary.json()[0]["average_pct"] == 50.0
+
+    # Risk analysis classifies 4AD23CS001 (50% att, 50% marks => Medium Risk)
+    risk = client.get("/api/v1/analytics/risk", headers=_auth_headers(hod_token))
+    assert risk.status_code == 200
+    assert risk.json()["distribution"]["Medium Risk"] == 1
+
+    # HOD dashboard & Overview
+    hod_dash = client.get("/api/v1/dashboard/hod", headers=_auth_headers(hod_token))
+    assert hod_dash.status_code == 200
+    assert hod_dash.json()["total_students"] == 1
+    assert hod_dash.json()["attendance_alerts"] == 1
+    assert hod_dash.json()["average_attendance_pct"] == 50.0
+    assert hod_dash.json()["average_marks_pct"] == 50.0
+
+    overview = client.get("/api/v1/dashboard/overview", headers=_auth_headers(hod_token))
+    assert overview.status_code == 200
+    assert overview.json()["total_subjects"] == 1
+
+    # Student profile
+    profile = client.get("/api/v1/students/4AD23CS001/profile", headers=_auth_headers(hod_token))
+    assert profile.status_code == 200
+    assert profile.json()["cgpa_estimate"]["cgpa"] == 5.0
+    assert profile.json()["risk"]["risk_level"] == "Medium Risk"
+
+
+def test_student_isolation_and_notifications(client):
+    hod_token = _register_hod_and_login(client)
+    # Create student user and link to 4AD23CS001
+    stu_user = client.post(
+        "/api/v1/auth/register-user",
+        json={"email": "student@example.edu", "password": "password123", "role": "student"},
+        headers=_auth_headers(hod_token),
+    )
+    assert stu_user.status_code == 201
+    stu_user_id = stu_user.json()["id"]
+
+    # Create another student 4AD23CS002
+    client.post(
+        "/api/v1/students",
+        json={"usn": "4AD23CS002", "full_name": "Other Student", "email": "other@example.edu", "semester": 5},
+        headers=_auth_headers(hod_token),
+    )
+
+    # Link stu_user_id to 4AD23CS001 and add a notification via overridden DB session
+    from app.db.session import get_db
+    import app.main as main_module
+
+    db = next(main_module.app.dependency_overrides[get_db]())
+    try:
+        s1 = db.scalar(select(Student).where(Student.usn == "4AD23CS001"))
+        s1.user_id = stu_user_id
+        notif = Notification(user_id=stu_user_id, title="Welcome", body="Account ready")
+        db.add(notif)
+        db.commit()
+    finally:
+        db.close()
+
+    stu_token = client.post(
+        "/api/v1/auth/login",
+        data={"username": "student@example.edu", "password": "password123"},
+    ).json()["access_token"]
+
+    # Student can access their own dashboard & profile
+    own_dash = client.get("/api/v1/dashboard/student", headers=_auth_headers(stu_token))
+    assert own_dash.status_code == 200
+    assert own_dash.json()["student"]["usn"] == "4AD23CS001"
+
+    # Student cannot access another student's profile, attendance, or marks
+    assert client.get("/api/v1/students/4AD23CS002/profile", headers=_auth_headers(stu_token)).status_code == 403
+    assert client.get("/api/v1/analytics/attendance/student", params={"usn": "4AD23CS002"}, headers=_auth_headers(stu_token)).status_code == 403
+    assert client.get("/api/v1/marks", params={"usn": "4AD23CS002"}, headers=_auth_headers(stu_token)).status_code == 403
+    assert client.get("/api/v1/dashboard/hod", headers=_auth_headers(stu_token)).status_code == 403
+
+    # Notifications list and mark read
+    notifs = client.get("/api/v1/notifications", headers=_auth_headers(stu_token))
+    assert notifs.status_code == 200
+    assert len(notifs.json()) == 1
+    assert notifs.json()[0]["read"] is False
+
+    read_all = client.post("/api/v1/notifications/read-all", headers=_auth_headers(stu_token))
+    assert read_all.status_code == 200
+    assert read_all.json()["updated"] == 1
+    assert client.get("/api/v1/notifications", headers=_auth_headers(stu_token)).json()[0]["read"] is True
