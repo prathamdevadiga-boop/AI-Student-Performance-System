@@ -74,3 +74,4 @@ Attendance is unique by student, subject, and session date. Duplicate submission
 - `prathamdevadiga-boop`
 - `dinesharjun961-stack`
 - `Yuganth-Shetty`
+- `Gurudev02`
