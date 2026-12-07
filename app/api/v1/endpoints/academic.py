@@ -14,6 +14,7 @@ from app.db.session import get_db
 from app.models import Attendance, Student, Subject
 from app.models.academic import User
 from app.schemas.academic import AttendanceBatch, StudentCreate, StudentOut, StudentUpdate, SubjectCreate, SubjectOut
+from app.services.notifications import notify_low_attendance
 from app.utils.excel import read_xlsx_dataframe, workbook_to_bytes
 
 router = APIRouter()
@@ -275,11 +276,14 @@ def _save_attendance(payload: AttendanceBatch, db: Session, source: str):
     )
     if already is not None:
         raise HTTPException(status_code=409, detail="Attendance already exists for one or more students in this session; existing records were not changed")
+    student_ids = [by_usn[item.usn.upper()].id for item in payload.records]
     db.add_all([
         Attendance(student_id=by_usn[item.usn.upper()].id, subject_id=subject.id, session_date=payload.session_date, present=item.present, source=source)
         for item in payload.records
     ])
     try:
+        db.flush()
+        notify_low_attendance(db, student_ids, subject)
         db.commit()
     except IntegrityError as exc:
         db.rollback()

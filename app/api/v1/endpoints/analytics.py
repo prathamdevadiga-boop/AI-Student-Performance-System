@@ -41,7 +41,8 @@ from app.models.academic import (
     User,
 )
 from app.schemas.marks import MarkCreate, MarkOut
-from app.services.risk import compute_risk
+from app.services.notifications import notify_high_risk_students
+from app.services.risk import compute_risk, persist_risk_result
 from app.utils.excel import read_xlsx_dataframe, workbook_to_bytes
 
 router = APIRouter()
@@ -90,6 +91,9 @@ def create_mark(
     if existing:
         existing.marks_obtained = payload.marks_obtained
         existing.max_marks = payload.max_marks
+        db.flush()
+        persist_risk_result(student, compute_risk(student, db), db)
+        notify_high_risk_students(db, [student])
         db.commit()
         db.refresh(existing)
         return _serialize_mark(existing, student, subject)
@@ -102,6 +106,9 @@ def create_mark(
         max_marks=payload.max_marks,
     )
     db.add(mark)
+    db.flush()
+    persist_risk_result(student, compute_risk(student, db), db)
+    notify_high_risk_students(db, [student])
     db.commit()
     db.refresh(mark)
     return _serialize_mark(mark, student, subject)
@@ -245,6 +252,11 @@ async def import_marks(
             )
             created += 1
 
+    db.flush()
+    affected_students = [by_usn[u] for u in seen_usns]
+    for s in affected_students:
+        persist_risk_result(s, compute_risk(s, db), db)
+    notify_high_risk_students(db, affected_students)
     db.commit()
     return {
         "created": created,
@@ -407,9 +419,8 @@ def risk_analysis(
     _: User = Depends(require_hod_or_advisor_or_teacher),
 ):
     """
-    Rule-based academic risk classification.
+    ML academic risk classification (scikit-learn).
     Categories: Low Risk / Medium Risk / High Risk
-    Factors: overall attendance %, average marks %
     """
     students = db.scalars(
         select(Student).where(Student.is_active.is_(True)).order_by(Student.usn)
@@ -421,6 +432,32 @@ def risk_analysis(
         dist[r["risk_level"]] = dist.get(r["risk_level"], 0) + 1
 
     return {"students": results, "distribution": dist, "total": len(results)}
+
+
+@router.post("/analytics/risk/recompute")
+def recompute_and_store_risk(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_hod_or_advisor_or_teacher),
+):
+    """Run the scikit-learn risk classifier across all active students and persist snapshots."""
+    students = db.scalars(
+        select(Student).where(Student.is_active.is_(True)).order_by(Student.usn)
+    ).all()
+    results = []
+    for student in students:
+        r = compute_risk(student, db)
+        persist_risk_result(student, r, db)
+        results.append(r)
+    alerts_created = notify_high_risk_students(db, students)
+    db.commit()
+    dist = {"Low Risk": 0, "Medium Risk": 0, "High Risk": 0}
+    for r in results:
+        dist[r["risk_level"]] = dist.get(r["risk_level"], 0) + 1
+    return {
+        "persisted": len(results),
+        "alerts_created": alerts_created,
+        "distribution": dist,
+    }
 
 
 @router.get("/students/{usn}/profile")
@@ -615,6 +652,76 @@ def _build_department_summary(db: Session) -> dict:
         for (subj,) in subj_rows
     ]
 
+    # Live trend from session attendance dates and internal assessments
+    att_trend_rows = db.execute(
+        select(
+            Attendance.session_date,
+            func.sum(cast(Attendance.present, Integer)) * 100.0 / func.count(Attendance.id),
+        )
+        .group_by(Attendance.session_date)
+        .order_by(Attendance.session_date.asc())
+        .limit(12)
+    ).all()
+    assess_avg_rows = db.execute(
+        select(
+            InternalMark.assessment_name,
+            func.avg((InternalMark.marks_obtained / InternalMark.max_marks) * 100),
+        )
+        .group_by(InternalMark.assessment_name)
+        .order_by(InternalMark.assessment_name)
+    ).all()
+    assess_avgs = [round(float(a), 1) for _, a in assess_avg_rows if a is not None]
+    trend = []
+    for idx, (s_date, att_pct_val) in enumerate(att_trend_rows):
+        mark_val = assess_avgs[idx % len(assess_avgs)] if assess_avgs else avg_marks
+        trend.append({
+            "label": s_date.strftime("%b %d"),
+            "average": mark_val,
+            "attendance": round(float(att_pct_val), 1) if att_pct_val is not None else avg_att,
+        })
+
+    # Recent department activity from DB
+    recent_att = db.execute(
+        select(
+            Attendance.session_date,
+            Subject.name,
+            Attendance.source,
+            func.count(Attendance.id),
+        )
+        .join(Subject, Subject.id == Attendance.subject_id)
+        .group_by(Attendance.session_date, Subject.name, Attendance.source)
+        .order_by(Attendance.session_date.desc())
+        .limit(2)
+    ).all()
+    recent_marks = db.execute(
+        select(
+            Subject.name,
+            InternalMark.assessment_name,
+            func.count(InternalMark.id),
+        )
+        .join(Subject, Subject.id == InternalMark.subject_id)
+        .group_by(Subject.name, InternalMark.assessment_name)
+        .order_by(func.max(InternalMark.created_at).desc())
+        .limit(2)
+    ).all()
+    recent_activity = [
+        {
+            "title": "Attendance uploaded" if source == "excel" else "Attendance recorded",
+            "detail": f"{subj_name} · {count} records ({source})",
+            "time": s_date.strftime("%b %d"),
+            "type": "upload",
+        }
+        for s_date, subj_name, source, count in recent_att
+    ] + [
+        {
+            "title": "Internal marks updated",
+            "detail": f"{subj_name} · {assess} ({count} entries)",
+            "time": "Latest",
+            "type": "marks",
+        }
+        for subj_name, assess, count in recent_marks
+    ]
+
     return {
         "total_students": total_students,
         "total_subjects": total_subjects,
@@ -624,6 +731,8 @@ def _build_department_summary(db: Session) -> dict:
         "average_marks_pct": avg_marks,
         "class_average_cgpa": class_cgpa,
         "subjects": subject_summary,
+        "trend": trend,
+        "recent_activity": recent_activity,
     }
 
 

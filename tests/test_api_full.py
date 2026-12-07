@@ -354,3 +354,77 @@ def test_students_and_marks_excel_import(client):
     assert m_imp_2.status_code == 201
     assert m_imp_2.json()["updated"] == 1
 
+
+def test_ml_risk_persistence_reports_and_advisor_access(client):
+    hod_token = _register_hod_and_login(client)
+
+    # Create an advisor account
+    adv = client.post(
+        "/api/v1/auth/register-user",
+        json={"email": "advisor@college.edu", "password": "password123", "role": "advisor"},
+        headers=_auth_headers(hod_token),
+    )
+    assert adv.status_code == 201
+    advisor_token = client.post(
+        "/api/v1/auth/login",
+        data={"username": "advisor@college.edu", "password": "password123"},
+    ).json()["access_token"]
+
+    # Record low attendance (0/1 => 0%) and low marks (5/30 => 16.7%) => High Risk + auto-notifications
+    assert client.post(
+        "/api/v1/attendance",
+        json={"subject_code": "CS501", "session_date": "2026-12-01", "records": [{"usn": "4AD23CS001", "present": False}]},
+    ).status_code == 201
+    assert client.post(
+        "/api/v1/marks",
+        json={"usn": "4AD23CS001", "subject_code": "CS501", "assessment_name": "IA 1", "marks_obtained": 5, "max_marks": 30},
+        headers=_auth_headers(hod_token),
+    ).status_code == 201
+
+    # ML risk analysis + persistence
+    risk = client.get("/api/v1/analytics/risk", headers=_auth_headers(hod_token))
+    assert risk.status_code == 200
+    assert risk.json()["students"][0]["classifier"] == "ml_logreg_v1"
+    assert risk.json()["students"][0]["risk_level"] == "High Risk"
+
+    recomp = client.post("/api/v1/analytics/risk/recompute", headers=_auth_headers(hod_token))
+    assert recomp.status_code == 200
+    assert recomp.json()["persisted"] == 1
+
+    # Overview includes live trend & recent activity
+    ov = client.get("/api/v1/dashboard/overview", headers=_auth_headers(hod_token))
+    assert ov.status_code == 200
+    assert len(ov.json()["trend"]) >= 1
+    assert len(ov.json()["recent_activity"]) >= 1
+
+    # Auto-notifications created for HOD
+    hod_notifs = client.get("/api/v1/notifications", headers=_auth_headers(hod_token))
+    assert hod_notifs.status_code == 200
+    assert len(hod_notifs.json()) >= 1
+
+    # Reports export (Excel & PDF)
+    excel_resp = client.get("/api/v1/reports/export/excel", headers=_auth_headers(hod_token))
+    assert excel_resp.status_code == 200
+    wb = load_workbook(BytesIO(excel_resp.content))
+    assert "Risk Summary" in wb.sheetnames
+    assert "Attendance" in wb.sheetnames
+
+    pdf_resp = client.get("/api/v1/reports/export/pdf", headers=_auth_headers(hod_token))
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.content.startswith(b"%PDF-1.4")
+
+    # Advisor access toggle: allowed initially, blocked when disabled by HOD
+    assert client.get("/api/v1/analytics/risk", headers=_auth_headers(advisor_token)).status_code == 200
+    disabled = client.put("/api/v1/settings/advisor-access", json={"enabled": False}, headers=_auth_headers(hod_token))
+    assert disabled.status_code == 200
+    assert disabled.json()["enabled"] is False
+    assert client.get("/api/v1/analytics/risk", headers=_auth_headers(advisor_token)).status_code == 403
+
+    # Re-enable advisor access & verify HOD user list
+    assert client.put("/api/v1/settings/advisor-access", json={"enabled": True}, headers=_auth_headers(hod_token)).status_code == 200
+    assert client.get("/api/v1/analytics/risk", headers=_auth_headers(advisor_token)).status_code == 200
+    users = client.get("/api/v1/auth/users", headers=_auth_headers(hod_token))
+    assert users.status_code == 200
+    assert len(users.json()) == 2
+
+

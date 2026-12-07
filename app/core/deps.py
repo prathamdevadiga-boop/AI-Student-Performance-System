@@ -10,7 +10,7 @@ import jwt
 
 from app.core.security import decode_access_token
 from app.db.session import get_db
-from app.models.academic import User
+from app.models.academic import AdvisorAccess, User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
@@ -44,12 +44,31 @@ def get_current_user(
 # ---------------------------------------------------------------------------
 
 def _require_roles(*roles: str):
-    def checker(current_user: User = Depends(get_current_user)) -> User:
+    def checker(
+        current_user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> User:
         if current_user.role not in roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Role '{current_user.role}' is not permitted for this action.",
             )
+        if current_user.role == "advisor":
+            access = db.scalar(
+                select(AdvisorAccess).where(
+                    AdvisorAccess.advisor_user_id == current_user.id,
+                    AdvisorAccess.class_key == "department",
+                )
+            )
+            if access is None:
+                access = db.scalar(
+                    select(AdvisorAccess).where(AdvisorAccess.class_key == "department").limit(1)
+                )
+            if access is not None and not access.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Class Advisor access is currently disabled by HOD.",
+                )
         return current_user
     return checker
 

@@ -47,6 +47,7 @@ export type RiskItem = {
   avg_marks_pct: number | null
   risk_level: "Low Risk" | "Medium Risk" | "High Risk"
   risk_score: number
+  confidence_pct?: number
   factors: string[]
   classifier: string
 }
@@ -72,6 +73,8 @@ export type DepartmentOverviewResponse = {
     attendance_pct: number
     average_marks_pct: number
   }>
+  trend?: Array<{ label: string; average: number; attendance: number }>
+  recent_activity?: Array<{ title: string; detail: string; time: string; type: string }>
 }
 
 export type StudentProfileResponse = {
@@ -368,4 +371,103 @@ export async function markAllNotificationsRead() {
     }),
   )
   return response.json() as Promise<{ updated: number }>
+}
+
+export async function updateStudent(
+  usn: string,
+  input: { full_name?: string; email?: string; semester?: number; is_active?: boolean },
+) {
+  const response = await readResponse(
+    await fetch(`${API_BASE_URL}/api/v1/students/${encodeURIComponent(usn)}`, {
+      method: "PATCH",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(input),
+    }),
+  )
+  return response.json() as Promise<ApiStudent>
+}
+
+export async function deleteStudent(usn: string) {
+  await readResponse(
+    await fetch(`${API_BASE_URL}/api/v1/students/${encodeURIComponent(usn)}`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    }),
+  )
+}
+
+export async function createSubject(input: { code: string; name: string; semester: number }) {
+  const response = await readResponse(
+    await fetch(`${API_BASE_URL}/api/v1/subjects`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(input),
+    }),
+  )
+  return response.json() as Promise<ApiSubject>
+}
+
+export async function listUsers() {
+  const response = await readResponse(
+    await fetch(`${API_BASE_URL}/api/v1/auth/users`, { headers: authHeaders() }),
+  )
+  return response.json() as Promise<AuthUser[]>
+}
+
+export async function registerUser(input: { email: string; password: string; role: ApiRole }) {
+  const response = await readResponse(
+    await fetch(`${API_BASE_URL}/api/v1/auth/register-user`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(input),
+    }),
+  )
+  return response.json() as Promise<AuthUser>
+}
+
+export async function getAdvisorAccess() {
+  const response = await readResponse(
+    await fetch(`${API_BASE_URL}/api/v1/settings/advisor-access`, { headers: authHeaders() }),
+  )
+  return response.json() as Promise<{ enabled: boolean }>
+}
+
+export async function setAdvisorAccess(enabled: boolean) {
+  const response = await readResponse(
+    await fetch(`${API_BASE_URL}/api/v1/settings/advisor-access`, {
+      method: "PUT",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ enabled }),
+    }),
+  )
+  return response.json() as Promise<{ enabled: boolean }>
+}
+
+export async function recomputeRisk() {
+  const response = await readResponse(
+    await fetch(`${API_BASE_URL}/api/v1/analytics/risk/recompute`, {
+      method: "POST",
+      headers: authHeaders(),
+    }),
+  )
+  return response.json() as Promise<{
+    persisted: number
+    alerts_created: number
+    distribution: Record<"Low Risk" | "Medium Risk" | "High Risk", number>
+  }>
+}
+
+export async function exportReportFile(
+  format: "excel" | "pdf",
+  params: { report_type?: string; subject_code?: string; risk_level?: string; from_date?: string; to_date?: string },
+) {
+  const query = new URLSearchParams()
+  if (params.report_type) query.set("report_type", params.report_type)
+  if (params.subject_code) query.set("subject_code", params.subject_code)
+  if (params.risk_level) query.set("risk_level", params.risk_level)
+  if (params.from_date) query.set("from_date", params.from_date)
+  if (params.to_date) query.set("to_date", params.to_date)
+  const qs = query.toString() ? `?${query.toString()}` : ""
+  const filename = format === "excel" ? "edutrack-academic-report.xlsx" : "edutrack-academic-report.pdf"
+  return downloadXlsx(`/api/v1/reports/export/${format}${qs}`, filename)
 }

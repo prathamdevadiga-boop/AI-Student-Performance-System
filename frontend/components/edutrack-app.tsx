@@ -63,9 +63,13 @@ import {
 import {
   checkHealth,
   createStudent as createStudentRequest,
+  createSubject as createSubjectRequest,
+  deleteStudent as deleteStudentRequest,
   downloadAttendanceTemplate as downloadAttendanceTemplateRequest,
   downloadMarksTemplate as downloadMarksTemplateRequest,
   downloadStudentsTemplate as downloadStudentsTemplateRequest,
+  exportReportFile,
+  getAdvisorAccess as getAdvisorAccessRequest,
   getAttendance as getAttendanceRequest,
   getCurrentUser,
   getDepartmentOverview,
@@ -80,11 +84,16 @@ import {
   importStudents as importStudentsRequest,
   listStudents as listStudentsRequest,
   listSubjects as listSubjectsRequest,
+  listUsers as listUsersRequest,
   loginUser,
   markAllNotificationsRead,
+  recomputeRisk as recomputeRiskRequest,
+  registerUser as registerUserRequest,
   saveAttendance as saveAttendanceRequest,
   saveMark as saveMarkRequest,
+  setAdvisorAccess as setAdvisorAccessRequest,
   setStoredToken,
+  updateStudent as updateStudentRequest,
   type ApiMark,
   type ApiNotification,
   type ApiRole,
@@ -213,6 +222,16 @@ export function EduTrackApp() {
   const [calcCredits, setCalcCredits] = useState([3, 4, 3])
   const [calcGrades, setCalcGrades] = useState([8, 9, 7])
   const [notificationOpen, setNotificationOpen] = useState(false)
+  const [advisorAccessEnabled, setAdvisorAccessEnabled] = useState(true)
+  const [managedUsers, setManagedUsers] = useState<AuthUser[]>([])
+  const [showAddSubjectModal, setShowAddSubjectModal] = useState(false)
+  const [newSubjectCode, setNewSubjectCode] = useState("")
+  const [newSubjectName, setNewSubjectName] = useState("")
+  const [newSubjectSem, setNewSubjectSem] = useState(5)
+  const [showRegisterUserModal, setShowRegisterUserModal] = useState(false)
+  const [newUserEmail, setNewUserEmail] = useState("")
+  const [newUserPassword, setNewUserPassword] = useState("")
+  const [newUserRole, setNewUserRole] = useState<ApiRole>("teacher")
 
   const notify = useCallback((message: string) => {
     setToastMessage(message)
@@ -254,14 +273,26 @@ export function EduTrackApp() {
       setApiMarks([])
       setApiNotifications([])
       setStudentSelfData(null)
+      setManagedUsers([])
       return
     }
 
     try {
-      const notifs = await getNotificationsRequest()
+      const [notifs, adv] = await Promise.all([getNotificationsRequest(), getAdvisorAccessRequest()])
       setApiNotifications(notifs)
+      setAdvisorAccessEnabled(adv.enabled)
     } catch {
       // Ignore notification fetch failure
+    }
+
+    if (currentUser.role === "hod") {
+      try {
+        setManagedUsers(await listUsersRequest())
+      } catch {
+        setManagedUsers([])
+      }
+    } else {
+      setManagedUsers([])
     }
 
     if (currentUser.role === "student") {
@@ -411,6 +442,16 @@ export function EduTrackApp() {
       sortBy === "name" ? a.name.localeCompare(b.name) : a.attendance - b.attendance,
     )
   }, [liveStudents, query, riskFilter, sortBy])
+
+  const liveTrend = useMemo(() => {
+    if (overviewData?.trend?.length) return overviewData.trend
+    return performanceTrend.map((p) => ({ label: p.month, average: p.average, attendance: p.attendance }))
+  }, [overviewData])
+
+  const liveActivity = useMemo(() => {
+    if (overviewData?.recent_activity?.length) return overviewData.recent_activity
+    return activity
+  }, [overviewData])
 
   const totalStudentCount = liveStudents.length
   const presentCount = liveStudents.filter((s) => attendance[s.usn]).length
@@ -871,7 +912,7 @@ export function EduTrackApp() {
                       </div>
                       <div className="performance-chart">
                         <ResponsiveContainer width="100%" height="100%">
-                          <AreaChart data={performanceTrend} margin={{ top: 10, right: 5, left: -22, bottom: 0 }}>
+                          <AreaChart data={liveTrend} margin={{ top: 10, right: 5, left: -22, bottom: 0 }}>
                             <defs>
                               <linearGradient id="fillPerformance" x1="0" y1="0" x2="0" y2="1">
                                 <stop offset="0%" stopColor="#5279ef" stopOpacity={0.16} />
@@ -879,7 +920,7 @@ export function EduTrackApp() {
                               </linearGradient>
                             </defs>
                             <CartesianGrid vertical={false} stroke="#eef0f4" strokeDasharray="3 4" />
-                            <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} dy={10} />
+                            <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} dy={10} />
                             <YAxis
                               axisLine={false}
                               tickLine={false}
@@ -1022,8 +1063,8 @@ export function EduTrackApp() {
                         </button>
                       </div>
                       <div className="activity-list">
-                        {activity.map((item) => (
-                          <div className="activity-item" key={item.title}>
+                        {liveActivity.map((item, idx) => (
+                          <div className="activity-item" key={`${item.title}-${idx}`}>
                             <div className={`activity-icon activity-${item.type}`}>
                               {item.type === "upload" ? (
                                 <CloudUpload size={15} />
@@ -1251,15 +1292,33 @@ export function EduTrackApp() {
               students={liveStudents}
               counts={riskCounts}
               liveRisk={Boolean(authUser && riskItems.length > 0)}
+              classifierVersion={riskItems[0]?.classifier}
+              onRecompute={
+                authUser && role !== "Student"
+                  ? async () => {
+                      try {
+                        const res = await recomputeRiskRequest()
+                        await loadBackendData(authUser)
+                        notify(
+                          `ML risk recomputed & saved for ${res.persisted} students (${res.alerts_created} alerts).`,
+                        )
+                      } catch (error) {
+                        notify(error instanceof Error ? error.message : "Could not recompute risk.")
+                      }
+                    }
+                  : undefined
+              }
               onSelect={setStudentDetail}
             />
           )}
 
           {page === "Analytics" && (
-            <AnalyticsPage overview={overviewData} subjects={liveSubjects} atRiskCount={atRiskTotal} />
+            <AnalyticsPage overview={overviewData} trend={liveTrend} subjects={liveSubjects} atRiskCount={atRiskTotal} />
           )}
 
-          {page === "Reports" && <ReportsPage subjects={liveSubjects} notify={notify} />}
+          {page === "Reports" && (
+            <ReportsPage subjects={liveSubjects} authenticated={Boolean(authUser)} notify={notify} />
+          )}
 
           {page === "Notifications" && (
             <NotificationsPage
@@ -1282,6 +1341,19 @@ export function EduTrackApp() {
               role={role}
               apiConnected={apiConnected}
               authUser={authUser}
+              advisorAccessEnabled={advisorAccessEnabled}
+              managedUsers={managedUsers}
+              onToggleAdvisorAccess={async (next) => {
+                try {
+                  const res = await setAdvisorAccessRequest(next)
+                  setAdvisorAccessEnabled(res.enabled)
+                  notify(`Class Advisor access ${res.enabled ? "enabled" : "disabled"}.`)
+                } catch (error) {
+                  notify(error instanceof Error ? error.message : "Could not update advisor access.")
+                }
+              }}
+              onOpenAddSubject={() => setShowAddSubjectModal(true)}
+              onOpenRegisterUser={() => setShowRegisterUserModal(true)}
               onOpenLogin={() => setShowLoginModal(true)}
             />
           )}
@@ -1592,11 +1664,164 @@ export function EduTrackApp() {
         </div>
       )}
 
+      {showAddSubjectModal && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowAddSubjectModal(false)
+          }}
+        >
+          <form
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            onSubmit={async (e) => {
+              e.preventDefault()
+              try {
+                const subj = await createSubjectRequest({
+                  code: newSubjectCode.trim().toUpperCase(),
+                  name: newSubjectName.trim(),
+                  semester: newSubjectSem,
+                })
+                setShowAddSubjectModal(false)
+                setNewSubjectCode("")
+                setNewSubjectName("")
+                await loadBackendData(authUser)
+                notify(`Created subject ${subj.code} · ${subj.name}.`)
+              } catch (error) {
+                notify(error instanceof Error ? error.message : "Could not create subject.")
+              }
+            }}
+          >
+            <button type="button" className="modal-close" onClick={() => setShowAddSubjectModal(false)} aria-label="Close">
+              <X size={17} />
+            </button>
+            <div className="modal-symbol">
+              <ClipboardList size={21} />
+            </div>
+            <h2>Add subject</h2>
+            <p>Add a new course to the department catalog (HOD only).</p>
+            <label className="form-label" style={{ marginBottom: 10 }}>
+              Subject code
+              <input required placeholder="CS506" value={newSubjectCode} onChange={(e) => setNewSubjectCode(e.target.value)} />
+            </label>
+            <label className="form-label" style={{ marginBottom: 10 }}>
+              Subject name
+              <input required placeholder="Artificial Intelligence" value={newSubjectName} onChange={(e) => setNewSubjectName(e.target.value)} />
+            </label>
+            <label className="form-label">
+              Semester
+              <input type="number" min={1} max={12} required value={newSubjectSem} onChange={(e) => setNewSubjectSem(Number(e.target.value))} />
+            </label>
+            <button type="submit" className="button button-primary modal-submit">
+              <Plus size={15} /> Create subject
+            </button>
+          </form>
+        </div>
+      )}
+
+      {showRegisterUserModal && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowRegisterUserModal(false)
+          }}
+        >
+          <form
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            onSubmit={async (e) => {
+              e.preventDefault()
+              try {
+                const user = await registerUserRequest({
+                  email: newUserEmail.trim(),
+                  password: newUserPassword,
+                  role: newUserRole,
+                })
+                setShowRegisterUserModal(false)
+                setNewUserEmail("")
+                setNewUserPassword("")
+                await loadBackendData(authUser)
+                notify(`Created ${user.role} account for ${user.email}.`)
+              } catch (error) {
+                notify(error instanceof Error ? error.message : "Could not create user.")
+              }
+            }}
+          >
+            <button type="button" className="modal-close" onClick={() => setShowRegisterUserModal(false)} aria-label="Close">
+              <X size={17} />
+            </button>
+            <div className="modal-symbol">
+              <Users size={21} />
+            </div>
+            <h2>Create user account</h2>
+            <p>Provision a new authenticated user (HOD only).</p>
+            <label className="form-label" style={{ marginBottom: 10 }}>
+              Email
+              <input type="email" required placeholder="faculty@college.edu" value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} />
+            </label>
+            <label className="form-label" style={{ marginBottom: 10 }}>
+              Password
+              <input type="password" minLength={6} required placeholder="Minimum 6 characters" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} />
+            </label>
+            <label className="form-label">
+              Role
+              <select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value as ApiRole)}>
+                <option value="teacher">Teacher</option>
+                <option value="advisor">Class Advisor</option>
+                <option value="student">Student</option>
+                <option value="hod">HOD</option>
+              </select>
+            </label>
+            <button type="submit" className="button button-primary modal-submit">
+              <Check size={15} /> Create account
+            </button>
+          </form>
+        </div>
+      )}
+
       {studentDetail && (
         <StudentDrawer
           student={studentDetail}
           liveProfile={drawerProfile}
           subjects={liveSubjects}
+          canEdit={Boolean(authUser && role !== "Student")}
+          canDelete={Boolean(authUser && role === "HOD")}
+          onUpdateStudent={async (usn, patch) => {
+            try {
+              await updateStudentRequest(usn, patch)
+              await loadBackendData(authUser)
+              const refreshed = await getStudentProfile(usn)
+              setDrawerProfile(refreshed)
+              setStudentDetail((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      name: refreshed.student.full_name,
+                      email: refreshed.student.email,
+                      semester: refreshed.student.semester,
+                      initials: initialsOf(refreshed.student.full_name),
+                    }
+                  : null,
+              )
+              notify(`Updated student ${usn}.`)
+            } catch (error) {
+              notify(error instanceof Error ? error.message : "Could not update student.")
+            }
+          }}
+          onDeleteStudent={async (usn) => {
+            try {
+              await deleteStudentRequest(usn)
+              setStudentDetail(null)
+              await loadBackendData(authUser)
+              notify(`Deactivated student ${usn}.`)
+            } catch (error) {
+              notify(error instanceof Error ? error.message : "Could not deactivate student.")
+            }
+          }}
           close={() => setStudentDetail(null)}
         />
       )}
@@ -2665,11 +2890,15 @@ function RiskPage({
   students,
   counts,
   liveRisk,
+  classifierVersion,
+  onRecompute,
   onSelect,
 }: {
   students: LiveStudentRow[]
   counts: { Low: number; Medium: number; High: number }
   liveRisk: boolean
+  classifierVersion?: string
+  onRecompute?: () => void
   onSelect: (s: LiveStudentRow) => void
 }) {
   return (
@@ -2678,9 +2907,15 @@ function RiskPage({
         title="Academic risk"
         subtitle="Early-warning signals to support timely student intervention."
         action={
-          <button className="button button-outline">
-            <Download size={15} /> {liveRisk ? "Live classifier" : "Demo data"}
-          </button>
+          onRecompute ? (
+            <button className="button button-primary" onClick={onRecompute}>
+              <Sparkles size={15} /> Recompute & save ML risk
+            </button>
+          ) : (
+            <button className="button button-outline">
+              <Download size={15} /> {liveRisk ? "Live ML classifier" : "Demo data"}
+            </button>
+          )
         }
       />
       <div className="risk-disclaimer">
@@ -2688,8 +2923,8 @@ function RiskPage({
         <span>
           <strong>Early-warning indicator</strong>{" "}
           {liveRisk
-            ? "Risk classification is computed live by the backend rule-based classifier (attendance ≥ 85% and marks ≥ 60% = Low Risk)."
-            : "Sign in as HOD or Advisor to compute live risk classifications from PostgreSQL."}
+            ? `Risk classification is computed live by the scikit-learn ML classifier (${classifierVersion ?? "ml_logreg_v1"}) using attendance and internal assessment features.`
+            : "Sign in as HOD, Advisor, or Teacher to compute live ML risk classifications from PostgreSQL."}
         </span>
       </div>
       <section className="metrics-grid risk-metrics">
@@ -2841,10 +3076,12 @@ function RiskPage({
 
 function AnalyticsPage({
   overview,
+  trend,
   subjects,
   atRiskCount,
 }: {
   overview: DepartmentOverviewResponse | null
+  trend: Array<{ label: string; average: number; attendance: number }>
   subjects: Array<{ code: string; name: string; teacher: string; average: number; attendance: number; color: string }>
   atRiskCount: number
 }) {
@@ -2903,9 +3140,9 @@ function AnalyticsPage({
           </div>
           <div className="performance-chart tall-chart">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={performanceTrend} margin={{ top: 10, right: 5, left: -22, bottom: 0 }}>
+              <AreaChart data={trend} margin={{ top: 10, right: 5, left: -22, bottom: 0 }}>
                 <CartesianGrid vertical={false} stroke="#eef0f4" />
-                <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} />
+                <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} />
                 <YAxis axisLine={false} tickLine={false} tick={{ fill: "#98a1b2", fontSize: 11 }} />
                 <Tooltip />
                 <Area type="monotone" dataKey="average" stroke="#5279ef" fill="#5279ef" fillOpacity={0.1} />
@@ -2994,12 +3231,42 @@ function AnalyticsPage({
 
 function ReportsPage({
   subjects,
+  authenticated,
   notify,
 }: {
   subjects: Array<{ code: string; name: string }>
+  authenticated: boolean
   notify: (m: string) => void
 }) {
   const [report, setReport] = useState("Overall class performance")
+  const [subjectFilter, setSubjectFilter] = useState("All subjects")
+  const [fromDate, setFromDate] = useState("2026-11-01")
+  const [toDate, setToDate] = useState("2026-12-31")
+  const [riskCategory, setRiskCategory] = useState("All risk categories")
+  const [exporting, setExporting] = useState<"excel" | "pdf" | null>(null)
+
+  const handleExport = async (format: "excel" | "pdf", customType?: string, customRisk?: string) => {
+    if (!authenticated) {
+      notify("Sign in as HOD, Advisor, or Teacher to export live reports.")
+      return
+    }
+    setExporting(format)
+    try {
+      await exportReportFile(format, {
+        report_type: customType ?? report,
+        subject_code: subjectFilter,
+        risk_level: customRisk ?? riskCategory,
+        from_date: fromDate || undefined,
+        to_date: toDate || undefined,
+      })
+      notify(`Downloaded ${format.toUpperCase()} report from PostgreSQL.`)
+    } catch (error) {
+      notify(error instanceof Error ? error.message : `Could not export ${format.toUpperCase()} report.`)
+    } finally {
+      setExporting(null)
+    }
+  }
+
   return (
     <>
       <PageIntro title="Reports" subtitle="Generate and export academic reports for your department." />
@@ -3028,17 +3295,17 @@ function ReportsPage({
           <div className="report-filters">
             <label className="form-label">
               Semester
-              <select>
+              <select defaultValue="Semester 5 · 2026–27">
                 <option>Semester 5 · 2026–27</option>
                 <option>Semester 4 · 2025–26</option>
               </select>
             </label>
             <label className="form-label">
               Subject
-              <select>
+              <select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)}>
                 <option>All subjects</option>
                 {subjects.map((s) => (
-                  <option key={s.code}>
+                  <option key={s.code} value={s.code}>
                     {s.code} · {s.name}
                   </option>
                 ))}
@@ -3046,48 +3313,56 @@ function ReportsPage({
             </label>
             <label className="form-label">
               From date
-              <input type="date" defaultValue="2026-10-01" />
+              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
             </label>
             <label className="form-label">
               To date
-              <input type="date" defaultValue="2026-11-23" />
+              <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
             </label>
             <label className="form-label">
               Risk category
-              <select>
+              <select value={riskCategory} onChange={(e) => setRiskCategory(e.target.value)}>
                 <option>All risk categories</option>
-                <option>High risk</option>
-                <option>Medium risk</option>
-                <option>Low risk</option>
+                <option>High Risk</option>
+                <option>Medium Risk</option>
+                <option>Low Risk</option>
               </select>
             </label>
           </div>
           <div className="report-actions">
-            <button className="button button-outline" onClick={() => notify("Excel export endpoint can be added in the next phase.")}>
-              <FileSpreadsheet size={15} /> Export Excel
+            <button className="button button-outline" disabled={exporting !== null} onClick={() => void handleExport("excel")}>
+              <FileSpreadsheet size={15} /> {exporting === "excel" ? "Exporting…" : "Export Excel"}
             </button>
-            <button className="button button-primary" onClick={() => notify("PDF export is planned for the next phase.")}>
-              <Download size={15} /> Generate PDF
+            <button className="button button-primary" disabled={exporting !== null} onClick={() => void handleExport("pdf")}>
+              <Download size={15} /> {exporting === "pdf" ? "Generating…" : "Generate PDF"}
             </button>
           </div>
         </div>
         <div className="panel recent-reports">
           <div className="panel-heading">
             <div>
-              <h2>Recent reports</h2>
-              <p>Reports generated by your department</p>
+              <h2>Quick exports</h2>
+              <p>One-click department report downloads</p>
             </div>
           </div>
-          {["Semester 5 attendance summary", "CS501 internal assessment overview", "At-risk students · November 2026"].map((r, i) => (
-            <div className="recent-report" key={r}>
+          {[
+            { title: "Semester 5 attendance & marks workbook", meta: "Multi-sheet Excel", format: "excel" as const, type: "Overall class performance", risk: "All risk categories" },
+            { title: "Department academic risk summary", meta: "Printable PDF", format: "pdf" as const, type: "Academic risk analysis", risk: "All risk categories" },
+            { title: "High-risk students intervention list", meta: "Filtered PDF", format: "pdf" as const, type: "Academic risk analysis", risk: "High Risk" },
+          ].map((r) => (
+            <div className="recent-report" key={r.title}>
               <span className="file-icon">
                 <FileBarChart2 size={16} />
               </span>
               <div>
-                <strong>{r}</strong>
-                <small>{["Nov 22, 2026 · PDF", "Nov 18, 2026 · Excel", "Nov 15, 2026 · PDF"][i]}</small>
+                <strong>{r.title}</strong>
+                <small>{r.meta}</small>
               </div>
-              <button className="icon-button" onClick={() => notify("Downloadable report exports are planned next.")} aria-label="Download report">
+              <button
+                className="icon-button"
+                onClick={() => void handleExport(r.format, r.type, r.risk)}
+                aria-label={`Download ${r.title}`}
+              >
                 <Download size={15} />
               </button>
             </div>
@@ -3173,14 +3448,23 @@ function SettingsPage({
   role,
   apiConnected,
   authUser,
+  advisorAccessEnabled,
+  managedUsers,
+  onToggleAdvisorAccess,
+  onOpenAddSubject,
+  onOpenRegisterUser,
   onOpenLogin,
 }: {
   role: Role
   apiConnected: boolean
   authUser: AuthUser | null
+  advisorAccessEnabled: boolean
+  managedUsers: AuthUser[]
+  onToggleAdvisorAccess: (next: boolean) => void
+  onOpenAddSubject: () => void
+  onOpenRegisterUser: () => void
   onOpenLogin: () => void
 }) {
-  const [advisorAccess, setAdvisorAccess] = useState(true)
   return (
     <>
       <PageIntro title="Settings" subtitle="Manage your workspace preferences and access controls." />
@@ -3223,7 +3507,7 @@ function SettingsPage({
             <div className="panel-heading">
               <div>
                 <h2>Access management</h2>
-                <p>Grant class advisor access to department data.</p>
+                <p>Persisted in PostgreSQL advisor_access table.</p>
               </div>
               <ShieldCheck size={20} className="settings-shield" />
             </div>
@@ -3234,19 +3518,29 @@ function SettingsPage({
               </div>
               <button
                 role="switch"
-                aria-checked={advisorAccess}
-                className={`switch-button ${advisorAccess ? "switch-on" : ""}`}
-                onClick={() => setAdvisorAccess(!advisorAccess)}
+                aria-checked={advisorAccessEnabled}
+                className={`switch-button ${advisorAccessEnabled ? "switch-on" : ""}`}
+                onClick={() => onToggleAdvisorAccess(!advisorAccessEnabled)}
               >
                 <i />
               </button>
             </div>
             <div className="access-note">
               <ShieldCheck size={14} />
-              {advisorAccess
+              {advisorAccessEnabled
                 ? "The Class Advisor can view students, attendance, marks, and risk analysis."
-                : "Class Advisor access is currently disabled."}
+                : "Class Advisor access is currently disabled in PostgreSQL."}
             </div>
+            {authUser?.role === "hod" && (
+              <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+                <button className="button button-outline button-small" onClick={onOpenAddSubject}>
+                  <Plus size={14} /> Add subject
+                </button>
+                <button className="button button-primary button-small" onClick={onOpenRegisterUser}>
+                  <Users size={14} /> Create user ({managedUsers.length})
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="panel settings-panel">
@@ -3259,7 +3553,9 @@ function SettingsPage({
             <div className="access-note">
               <ShieldCheck size={15} />
               {role === "Class Advisor"
-                ? "You can view department attendance, marks, and risk analytics."
+                ? advisorAccessEnabled
+                  ? "HOD has granted full academic analytics access."
+                  : "Class Advisor access is currently disabled by HOD."
                 : role === "Subject Teacher"
                   ? "You can record attendance, add students, and enter internal marks."
                   : "You can view your own attendance, marks, CGPA estimate, and notifications."}
@@ -3296,13 +3592,33 @@ function StudentDrawer({
   student,
   liveProfile,
   subjects,
+  canEdit,
+  canDelete,
+  onUpdateStudent,
+  onDeleteStudent,
   close,
 }: {
   student: LiveStudentRow
   liveProfile: StudentProfileResponse | null
   subjects: Array<{ code: string; name: string }>
+  canEdit: boolean
+  canDelete: boolean
+  onUpdateStudent: (usn: string, patch: { full_name?: string; email?: string; semester?: number }) => Promise<void>
+  onDeleteStudent: (usn: string) => Promise<void>
   close: () => void
 }) {
+  const [editing, setEditing] = useState(false)
+  const [editName, setEditName] = useState(student.name)
+  const [editEmail, setEditEmail] = useState(student.email)
+  const [editSemester, setEditSemester] = useState(student.semester)
+
+  useEffect(() => {
+    setEditing(false)
+    setEditName(liveProfile?.student.full_name ?? student.name)
+    setEditEmail(liveProfile?.student.email ?? student.email)
+    setEditSemester(liveProfile?.student.semester ?? student.semester)
+  }, [student, liveProfile])
+
   const displayAtt = liveProfile?.risk.attendance_pct ?? student.attendance
   const displayMarks = liveProfile?.risk.avg_marks_pct ?? student.internal
   const displayCgpa = liveProfile?.cgpa_estimate.cgpa ?? student.cgpa
@@ -3331,13 +3647,49 @@ function StudentDrawer({
             </span>
           </div>
         </div>
-        <div className="drawer-status">
-          <span className={`risk-pill ${riskColor[student.risk]}`}>
-            <i />
-            {student.risk} academic risk
-          </span>
-          <span>{liveProfile ? "Live DB profile" : "Summary view"}</span>
-        </div>
+        {editing ? (
+          <form
+            style={{ display: "grid", gap: 10, marginBottom: 14 }}
+            onSubmit={async (e) => {
+              e.preventDefault()
+              await onUpdateStudent(student.usn, {
+                full_name: editName.trim(),
+                email: editEmail.trim(),
+                semester: editSemester,
+              })
+              setEditing(false)
+            }}
+          >
+            <label className="form-label">
+              Full name
+              <input required value={editName} onChange={(e) => setEditName(e.target.value)} />
+            </label>
+            <label className="form-label">
+              Email
+              <input type="email" required value={editEmail} onChange={(e) => setEditEmail(e.target.value)} />
+            </label>
+            <label className="form-label">
+              Semester
+              <input type="number" min={1} max={12} required value={editSemester} onChange={(e) => setEditSemester(Number(e.target.value))} />
+            </label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" className="button button-outline button-small" onClick={() => setEditing(false)}>
+                Cancel
+              </button>
+              <button type="submit" className="button button-primary button-small">
+                <Check size={14} /> Save changes
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="drawer-status">
+            <span className={`risk-pill ${riskColor[student.risk]}`}>
+              <i />
+              {student.risk} academic risk
+            </span>
+            <span>{liveProfile ? `ML score ${liveProfile.risk.risk_score}` : "Summary view"}</span>
+          </div>
+        )}
         <div className="drawer-kpis">
           <div>
             <span>CGPA</span>
@@ -3411,8 +3763,18 @@ function StudentDrawer({
           )}
         </div>
         <div className="drawer-actions">
-          <button className="button button-outline" onClick={close}>
-            Close profile
+          {canEdit && !editing && (
+            <button className="button button-outline" onClick={() => setEditing(true)}>
+              Edit student
+            </button>
+          )}
+          {canDelete && (
+            <button className="button button-outline" onClick={() => void onDeleteStudent(student.usn)}>
+              Deactivate
+            </button>
+          )}
+          <button className="button button-primary" onClick={close}>
+            Close
           </button>
         </div>
       </aside>

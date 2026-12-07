@@ -5,10 +5,11 @@ from sqlalchemy import text
 from app.api.v1.endpoints.academic import router as academic_router
 from app.api.v1.endpoints.auth import router as auth_router
 from app.api.v1.endpoints.analytics import router as analytics_router
+from app.api.v1.endpoints.reports import router as reports_router
 from app.core.config import settings
 from app.db.session import engine
 
-app = FastAPI(title=settings.app_name, version="0.3.0")
+app = FastAPI(title=settings.app_name, version="0.4.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
@@ -19,6 +20,7 @@ app.add_middleware(
 app.include_router(academic_router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(analytics_router, prefix="/api/v1")
+app.include_router(reports_router, prefix="/api/v1")
 
 
 @app.get("/health", tags=["health"])
