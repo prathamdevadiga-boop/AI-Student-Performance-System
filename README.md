@@ -68,3 +68,9 @@ Never commit `.env` or real student data. `.env.example` and `frontend/.env.loca
 Attendance is unique by student, subject, and session date. Duplicate submissions return HTTP 409 and do not modify existing rows. Workbook columns include `USN` and `Attendance Status` (`Present` or `Absent`).
 
 `scripts/seed_demo_data.py` also seeds four clearly labeled synthetic demo accounts (password `DemoPass123!`) for local testing: `hod@edutrack.demo.invalid`, `advisor@edutrack.demo.invalid`, `teacher@edutrack.demo.invalid`, and `ananya.rao@student.edu`. Replace all demo accounts and set a strong `JWT_SECRET_KEY` before any operational use.
+
+## Team / Contributors
+
+- `prathamdevadiga-boop`
+- `dinesharjun961-stack`
+- `Yuganth-Shetty`
