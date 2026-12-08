@@ -162,6 +162,7 @@ function initialsOf(name: string): string {
 export function EduTrackApp() {
   const [role, setRole] = useState<Role>("HOD")
   const [authUser, setAuthUser] = useState<AuthUser | null>(null)
+  const [authChecking, setAuthChecking] = useState<boolean>(true)
   const [apiConnected, setApiConnected] = useState<boolean>(false)
   const [showLoginModal, setShowLoginModal] = useState(false)
   const [loginEmail, setLoginEmail] = useState("hod@edutrack.demo.invalid")
@@ -323,22 +324,26 @@ export function EduTrackApp() {
   useEffect(() => {
     let active = true
     const init = async () => {
-      const token = getStoredToken()
-      if (token) {
-        try {
-          const me = await getCurrentUser()
-          if (!active) return
-          setAuthUser(me)
-          setRole(apiRoleToUiRole(me.role))
-          await loadBackendData(me)
-          return
-        } catch {
-          setStoredToken(null)
+      try {
+        const token = getStoredToken()
+        if (token) {
+          try {
+            const me = await getCurrentUser()
+            if (!active) return
+            setAuthUser(me)
+            setRole(apiRoleToUiRole(me.role))
+            await loadBackendData(me)
+            return
+          } catch {
+            setStoredToken(null)
+          }
         }
-      }
-      if (active) {
-        setAuthUser(null)
-        await loadBackendData(null)
+        if (active) {
+          setAuthUser(null)
+          await loadBackendData(null)
+        }
+      } finally {
+        if (active) setAuthChecking(false)
       }
     }
     void init()
@@ -514,7 +519,7 @@ export function EduTrackApp() {
     setAuthUser(null)
     await loadBackendData(null)
     setPage("Overview")
-    notify("Signed out. Switched back to demo preview.")
+    notify("Signed out successfully.")
   }
 
   const handleAddStudent = async (e: React.FormEvent) => {
@@ -609,6 +614,133 @@ export function EduTrackApp() {
     } catch (error) {
       notify(error instanceof Error ? error.message : "Excel import failed.")
     }
+  }
+
+  if (authChecking) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "grid",
+          placeItems: "center",
+          background: "#f7f8fa",
+          padding: 20,
+        }}
+      >
+        <div className="modal-card" style={{ textAlign: "center", maxWidth: 380 }}>
+          <div className="brand-mark" style={{ margin: "0 auto 14px", width: 42, height: 42 }}>
+            <GraduationCap size={22} strokeWidth={2.3} />
+          </div>
+          <h2>EduTrack AI</h2>
+          <p style={{ marginBottom: 0 }}>Checking your session…</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!authUser) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "grid",
+          placeItems: "center",
+          background: "linear-gradient(135deg, #172238 0%, #243554 55%, #172238 100%)",
+          padding: 20,
+        }}
+      >
+        <form
+          className="modal-card"
+          style={{ width: "min(440px, 100%)", padding: 28 }}
+          onSubmit={handleLogin}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div className="brand-mark" style={{ width: 36, height: 36 }}>
+                <GraduationCap size={20} strokeWidth={2.3} />
+              </div>
+              <div>
+                <div style={{ fontSize: 18, fontWeight: 700, color: "#202838", letterSpacing: "-0.4px" }}>
+                  edutrack<span style={{ color: "#4d70e8", marginLeft: 2 }}>AI</span>
+                </div>
+                <div style={{ fontSize: 10, color: "#818b9c" }}>Academic Performance & Risk System</div>
+              </div>
+            </div>
+            <span className={`risk-pill ${apiConnected ? "risk-low" : "risk-high"}`}>
+              <i />
+              {apiConnected ? "API Online" : "API Offline"}
+            </span>
+          </div>
+
+          <h2 style={{ fontSize: 18, marginBottom: 6 }}>Sign in to continue</h2>
+          <p style={{ marginTop: 4, marginBottom: 14 }}>
+            Choose a role below or enter your credentials to access your dashboard.
+          </p>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 }}>
+            {[
+              ["HOD", "hod@edutrack.demo.invalid"],
+              ["Class Advisor", "advisor@edutrack.demo.invalid"],
+              ["Subject Teacher", "teacher@edutrack.demo.invalid"],
+              ["Student", "ananya.rao@student.edu"],
+            ].map(([label, email]) => (
+              <button
+                key={email}
+                type="button"
+                className={`button button-small ${loginEmail === email ? "button-primary" : "button-outline"}`}
+                onClick={() => {
+                  setLoginEmail(email)
+                  setLoginPassword("DemoPass123!")
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <label className="form-label" style={{ marginBottom: 10 }}>
+            Email address
+            <input
+              type="email"
+              required
+              value={loginEmail}
+              onChange={(e) => setLoginEmail(e.target.value)}
+            />
+          </label>
+          <label className="form-label">
+            Password
+            <input
+              type="password"
+              required
+              value={loginPassword}
+              onChange={(e) => setLoginPassword(e.target.value)}
+            />
+          </label>
+          <button type="submit" className="button button-primary modal-submit" disabled={loginBusy}>
+            <LogIn size={15} /> {loginBusy ? "Signing in…" : "Sign in to dashboard"}
+          </button>
+
+          <div className="access-note" style={{ marginTop: 14 }}>
+            <ShieldCheck size={14} />
+            <span>
+              JWT authentication & role-based access control enforced by FastAPI + PostgreSQL.
+            </span>
+          </div>
+        </form>
+
+        {toastMessage && (
+          <div className="toast-message">
+            <div className="toast-check">
+              <Check size={14} />
+            </div>
+            {toastMessage}
+            <button onClick={() => setToastMessage("")} aria-label="Dismiss">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+      </div>
+    )
   }
 
   return (
